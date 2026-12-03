@@ -3,14 +3,7 @@
 
   const STAGES = window.MazeGame.stageCount;
   const CHALK_LIMIT = 3;
-  const WALK_SPEED = 3.05;
-  const STEP_LENGTH = 0.77;
   const CAMPAIGN_KEY = "jangwang.campaign.v1";
-  const SOUND_KEY = "jangwang.sound.v1";
-  const CAT_LOOK_KEY = "jangwang.cat.lookSpeed.v1";
-  const CAMERA_ASSIST_KEY = "jangwang.cameraAssist.v1";
-  const CAT_LOOK_SPEEDS = { low: 0.6, normal: 1, high: 1.5 };
-  const CAT_VIEW_PITCH = -0.18;
   const keys = new Set();
   const movementKeys = new Set([
     "KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE",
@@ -36,12 +29,9 @@
   let lobby;
   let chalkPad;
   let hasActiveStage = false;
-  let stageTime = 0;
   const markedFaces = new Set();
   let drawingFace = null;
   let hintTimer = 0;
-  let stepDistance = 0;
-  let gaitPhase = 0;
   let hadPointerLock = false;
   let usedTouch = coarsePointer.matches;
   let triedTouchLook = false;
@@ -54,7 +44,6 @@
   let lastExperiment = null;
   let sceneSession = null;
   let studioCameraChoice = null;
-  let centerYaw = null;
   const settingsStore = new window.MazeGameSettings.GameSettingsStore({
     getItem: key => localStorage.getItem(key),
     setItem: (key, value) => localStorage.setItem(key, value)
@@ -64,12 +53,32 @@
   let settingsMessage = initialSettings.warning;
   let settingsReturnState = 'title';
   let settingsReturnFocus = null;
-  const cameraAssist = new window.MazeCameraAssist();
-  const savedAssist = readPreference(CAMERA_ASSIST_KEY);
-  let cameraAssistMode = ['off','gentle','normal'].includes(savedAssist) ? savedAssist : 'normal';
+  const runtime = new window.MazeRuntime();
+  const registry = window.MazeSettingsRegistry;
+  let cameraAssist;
+  let cameraAssistMode = gameSettings.controls.cameraAssist;
   const cameraMode = () => studioMode ? studioCameraChoice ?? level.layout?.camera.mode ?? gameSettings.cameraMode : gameSettings.cameraMode;
   const isCatView = () => cameraMode() === 'third-person';
-  const cameraSettings = () => level.layout?.camera ?? {eyeHeight:1.65,stride:STEP_LENGTH,bob:.045,speed:WALK_SPEED};
+  const cameraSettings = () => level.layout?.camera ?? registry.campaignCamera;
+  const runtimeOptions = () => ({cameraMode:cameraMode(),camera:cameraSettings(),controls:gameSettings.controls});
+  function bindRuntime() {player=runtime.player;sceneSession=runtime.sceneSession;cameraAssist=runtime.controller.assist;}
+  function syncRuntimeSettings() {
+    runtime.configure(runtimeOptions());
+    renderer.setSceneCameraMode(cameraMode(),cameraSettings().speed,gameSettings.controls.boomLength);
+  }
+  function updateControls(patch) {
+    const previous=JSON.stringify(gameSettings.controls);
+    gameSettings=window.MazeGameSettings.validateGameSettings({...gameSettings,controls:{...gameSettings.controls,...patch}});
+    cameraAssistMode=gameSettings.controls.cameraAssist;
+    audio.enabled=gameSettings.controls.sound;
+    document.getElementById('camera-assist').value=cameraAssistMode;
+    elements['look-speed'].value=gameSettings.controls.lookSpeed;
+    if(runtime.level)syncRuntimeSettings();
+    if(previous!==JSON.stringify(gameSettings.controls))updateExperimentSettings();
+    updateSoundButton();
+  }
+  function experimentSettings() {return {...gameSettings,cameraMode:cameraMode(),environment:renderer.config,quality:renderer.quality};}
+  function updateExperimentSettings() {if(experiment&&!experiment.finished)experiment.changeSettings(experimentSettings());}
 
   function readPreference(key) {
     try { return localStorage.getItem(key); }
@@ -82,16 +91,13 @@
   }
 
   const audio = new window.MazeAudio();
-  audio.enabled = readPreference(SOUND_KEY) !== "off";
+  audio.enabled = gameSettings.controls.sound;
   const campaign = readCampaign();
-  const storedLookSpeed = readPreference(CAT_LOOK_KEY);
-  let catLookSpeed = Object.hasOwn(CAT_LOOK_SPEEDS, storedLookSpeed) ? storedLookSpeed : "normal";
-  elements["look-speed"].value = catLookSpeed;
-  document.getElementById('camera-assist').value = cameraAssistMode;
+  elements['look-speed'].value=gameSettings.controls.lookSpeed;
+  document.getElementById('camera-assist').value=cameraAssistMode;
   document.getElementById('camera-assist').addEventListener('change',event=>{
-    cameraAssistMode = event.target.value;
-    cameraAssist.stop(); cameraAssist.manualLook();
-    writePreference(CAMERA_ASSIST_KEY,cameraAssistMode);
+    updateControls({cameraAssist:event.target.value});cameraAssist.stop();cameraAssist.manualLook();
+    persistGameSettings();
   });
 
   function readCampaign() {
@@ -114,20 +120,17 @@
   }
 
   function updateClock() {
-    const formatted = formatTime(stageTime);
+    const formatted = formatTime(runtime.elapsed);
     if (clock.textContent === formatted) return;
     clock.textContent = formatted;
-    clock.dateTime = "PT" + Math.floor(stageTime) + "S";
+    clock.dateTime = "PT" + Math.floor(runtime.elapsed) + "S";
   }
 
   function loadLevel(number) {
     stage = number;
     level = window.MazeGame.createLevel(stage, campaign.seed);
-    player = { ...level.start, pitch: 0.045, eyeY: 1.65 };
-    stageTime = 0;
-    stepDistance = 0;
-    gaitPhase = 0;
     renderer.setLevel(level, gameSettings.environment ?? window.MazeEnvironment.campaignEnvironment(level));
+    runtime.load(level,runtimeOptions());bindRuntime();
     renderer.setQuality(gameSettings.quality);
     applyStudioCamera();
     audio.setEnvironment?.(renderer.config);
@@ -149,8 +152,7 @@
   function releaseInput() {
     keys.clear();
     aim.pointer = null;
-    centerYaw = null;
-    cameraAssist.stop();
+    runtime.controller?.stop();
     resetJoystick();
   }
 
@@ -163,7 +165,7 @@
     elements["center-view"].hidden = !catView;
     elements["cat-options"].hidden = !catView;
     elements["pause-lobby"].hidden = Boolean(sceneSession);
-    elements["cat-guide"].hidden = !catView || next !== "playing" || stageTime >= 8;
+    elements["cat-guide"].hidden = !catView || next !== "playing" || runtime.elapsed >= 8;
     if (catView) {
       elements["cat-guide"].querySelector(".desktop-guide").textContent = sceneSession
         ? "방향키로 이동 · Shift로 달리기 · 드래그 또는 Q/E로 둘러보기"
@@ -183,7 +185,8 @@
     document.getElementById('return-studio').hidden = !studioMode || !['playing', 'paused'].includes(next);
     game.classList.toggle('studio-open', next === 'studio');
     audio.setWalking(next === "playing");
-    if(sceneSession)sceneSession.paused=next!=='playing';
+    if(next==='playing')runtime.start();else runtime.pause();
+    lastFrame=0;
     if(next!=='playing')audio.stopSpatialCues?.();
     if (next !== "playing") {
       releaseInput();
@@ -220,7 +223,7 @@
       records: campaign.records,
       seed: campaign.seed,
       justCleared,
-      clearTime: justCleared !== null ? stageTime : null,
+      clearTime: justCleared !== null ? runtime.elapsed : null,
       suggestedStage: hasActiveStage ? stage : nextUnclearedStage(),
       activeStage: hasActiveStage ? stage : null
     });
@@ -258,6 +261,10 @@
   }
 
   function fillGameSettings() {
+    for(const [key,field] of Object.entries(registry.controlFields)) {
+      const input=document.getElementById('setting-'+key);input.value=String(gameSettings.controls[key]);
+      if(field.min!==undefined)document.getElementById('setting-value-'+key).textContent=input.value+(key==='assistDelay'?'초':' m');
+    }
     document.getElementById('game-camera-mode').value = gameSettings.cameraMode;
     document.getElementById('game-quality').value = gameSettings.quality;
     const select = document.getElementById('game-environment');
@@ -292,18 +299,20 @@
     const warning = document.getElementById('game-settings-warning');
     warning.textContent = settingsMessage;
     warning.hidden = !settingsMessage.includes('못했습니다');
+    document.getElementById('control-save-status').textContent=warning.hidden?'':settingsMessage;
     return settingsMessage;
   }
 
   function applyGameSettings(value) {
     if (studioMode || state !== 'settings') throw new Error('게임 설정 화면에서 적용하세요.');
     const next = window.MazeGameSettings.validateGameSettings(value);
-    renderer.setEnvironment(next.environment ?? window.MazeEnvironment.campaignEnvironment(level));
+    renderer.applyEnvironment(next.environment ?? window.MazeEnvironment.campaignEnvironment(level));
     const changedCamera = next.cameraMode !== gameSettings.cameraMode;
     gameSettings = next;
+    updateControls({});
     renderer.setQuality(next.quality);
     if (changedCamera) applyStudioCamera();
-    else renderer.setSceneCameraMode(cameraMode(), cameraSettings().speed);
+    else syncRuntimeSettings();
     audio.setEnvironment(renderer.config);
     changeState('settings');
     persistGameSettings(); fillGameSettings();
@@ -318,22 +327,28 @@
     const environment = choice === 'auto' ? null : choice === 'current' ? gameSettings.environment :
       window.MazeEnvironment.environments.find(item => item.id === choice);
     try {
-      applyGameSettings({schemaVersion: 1, environment,
+      const controls=Object.fromEntries(Object.entries(registry.controlFields).map(([key,field])=>{
+        const value=document.getElementById('setting-'+key).value;
+        return [key,field.type==='boolean'?value==='true':field.min!==undefined?Number(value):value];
+      }));
+      applyGameSettings({...gameSettings, environment, controls,
         cameraMode: document.getElementById('game-camera-mode').value,
         quality: document.getElementById('game-quality').value});
     } catch (error) { document.getElementById('game-settings-status').textContent = error.message; }
   });
   document.getElementById('game-settings-reset').addEventListener('click', () => {
-    try { applyGameSettings(window.MazeGameSettings.defaultGameSettings()); }
+    try { applyGameSettings({...window.MazeGameSettings.defaultGameSettings(),controls:gameSettings.controls}); }
     catch (error) { document.getElementById('game-settings-status').textContent = error.message; }
   });
   document.getElementById('restart-stage').addEventListener('click', event => {
     if (studioMode || state !== 'paused') return;
-    loadLevel(stage); hasActiveStage = true; audio.open(); changeState('playing'); captureMouse(event);
+    renderer.setLevel(level,renderer.config);runtime.restart();bindRuntime();applyStudioCamera();
+    markedFaces.clear();updateChalkCount();updateClock();
+    hasActiveStage = true; audio.open(); changeState('playing'); captureMouse(event);
   });
   document.getElementById('game-settings-screen').addEventListener('keydown', event => {
     if (event.key !== 'Tab') return;
-    const controls = [...event.currentTarget.querySelectorAll('select, button')];
+    const controls = [...event.currentTarget.querySelectorAll('select, button, input, summary')].filter(el=>el.getClientRects().length);
     const first = controls[0], last = controls.at(-1);
     if (event.shiftKey && (document.activeElement === first || document.activeElement.id === 'game-settings-title')) {
       event.preventDefault(); last.focus();
@@ -346,7 +361,7 @@
       window.dispatchEvent(new Event('studio-refresh')); return;
     }
     const previous = campaign.records[stage - 1];
-    const clearedTime = Math.max(stageTime, 0.001);
+    const clearedTime = Math.max(runtime.elapsed, 0.001);
     campaign.records[stage - 1] = previous === null ? clearedTime : Math.min(previous, clearedTime);
     writePreference(CAMPAIGN_KEY, JSON.stringify(campaign));
     hasActiveStage = false;
@@ -390,7 +405,7 @@
       showChalkHint(hints[result]);return;
     }
     if (state !== "playing" || markedFaces.size >= CHALK_LIMIT) return;
-    const face = renderer.pickWall(player);
+    const face = runtime.pickWall();
     if (!face) {
       showChalkHint(isCatView() ? "고양이를 가까운 벽 쪽으로 돌려 주세요." : "가까운 벽면을 조준하세요.");
       return;
@@ -429,44 +444,8 @@
     sound.setAttribute("aria-pressed", String(audio.enabled));
   }
 
-  function turn(dx, dy, yawSpeed, pitchSpeed = yawSpeed) {
-    if (isCatView()) {
-      centerYaw = null;
-      cameraAssist.manualLook();
-      const sensitivity = CAT_LOOK_SPEEDS[catLookSpeed];
-      player.viewYaw += dx * yawSpeed * sensitivity;
-      player.viewPitch = Math.max(-0.72, Math.min(0.16, player.viewPitch - dy * pitchSpeed * sensitivity));
-      return;
-    }
-    player.yaw += dx * yawSpeed;
-    player.pitch = Math.max(-0.84, Math.min(0.79, player.pitch - dy * pitchSpeed));
-  }
-
-  function centerCatView() {
-    if (!isCatView() || state !== "playing") return;
-    cameraAssist.manualLook();
-    centerYaw = player.yaw;
-    if (reducedMotion.matches) {
-      player.viewYaw = centerYaw;
-      player.viewPitch = CAT_VIEW_PITCH;
-      centerYaw = null;
-    }
-  }
-
-  function updateCatView(dt) {
-    if (centerYaw === null) return;
-    const difference = centerYaw - player.viewYaw;
-    const yawDelta = Math.atan2(Math.sin(difference), Math.cos(difference));
-    const pitchDelta = CAT_VIEW_PITCH - player.viewPitch;
-    const blend = 1 - Math.exp(-16 * dt);
-    player.viewYaw += yawDelta * blend;
-    player.viewPitch += pitchDelta * blend;
-    if (Math.max(Math.abs(yawDelta), Math.abs(pitchDelta)) < 0.003) {
-      player.viewYaw = centerYaw;
-      player.viewPitch = CAT_VIEW_PITCH;
-      centerYaw = null;
-    }
-  }
+  function turn(dx,dy,yawSpeed,pitchSpeed=yawSpeed) {runtime.controller.look(dx,dy,yawSpeed,pitchSpeed);}
+  function centerCatView() {if(state==='playing')runtime.controller.center(reducedMotion.matches);}
 
   function updateJoystick(event) {
     const dx = event.clientX - joystick.originX;
@@ -539,51 +518,15 @@
     if (event.pointerId === aim.pointer) aim.pointer = null;
   }
 
-  function movePlayer(dt) {
-    const catView = isCatView();
-    const left = keys.has("ArrowLeft");
-    const right = keys.has("ArrowRight");
-    let strafe = joystick.x + Number(keys.has("KeyD") || (catView && right)) -
-      Number(keys.has("KeyA") || (catView && left));
-    let forward = joystick.z + Number(keys.has("KeyW") || keys.has("ArrowUp")) -
-      Number(keys.has("KeyS") || keys.has("ArrowDown"));
-    const yawInput = Number(keys.has("KeyE") || (!catView && right)) -
-      Number(keys.has("KeyQ") || (!catView && left));
-    if (yawInput) turn(yawInput, 0, 1.82 * dt);
-    if (catView) updateCatView(dt);
-    const magnitude = Math.max(1, Math.hypot(strafe, forward));
-    strafe /= magnitude;
-    forward /= magnitude;
-
-    const movementYaw = catView ? cameraAssist.movementYaw(player.viewYaw,strafe,forward,
-      cameraAssistMode !== 'off' && !reducedMotion.matches) : player.yaw;
-    const sin = Math.sin(movementYaw);
-    const cos = Math.cos(movementYaw);
-    const oldX = player.x;
-    const oldZ = player.z;
-    if (strafe || forward) {
-      const stickForce = Math.hypot(joystick.x, joystick.z);
-      const shiftHeld = keys.has("ShiftLeft") || keys.has("ShiftRight");
-      const runInput = shiftHeld ? 1 : Math.max(0, (stickForce - .8) / .2);
-      const speed = cameraSettings().speed * (catView && sceneSession ? 1 + .65 * runInput : 1) * dt;
-      window.MazeGame.move(level, player, (sin * forward + cos * strafe) * speed,
-        (cos * forward - sin * strafe) * speed);
-    }
-    const travelled = Math.hypot(player.x - oldX, player.z - oldZ);
-    if(catView) cameraAssist.update(level,player,{dt,dx:player.x-oldX,dz:player.z-oldZ,forward,
-      mode:cameraAssistMode,manual:aim.pointer!==null || centerYaw!==null,reducedMotion:reducedMotion.matches});
-    if (travelled > 0.0001) {
-      if (catView) player.yaw = Math.atan2(player.x - oldX, player.z - oldZ);
-      stepDistance += travelled;
-      gaitPhase += travelled * Math.PI / cameraSettings().stride;
-      if (stepDistance >= cameraSettings().stride) {
-        stepDistance -= cameraSettings().stride;
-        audio.footstep(0.72 + 0.28 * Math.hypot(strafe, forward));
-      }
-    }
-    const bob = travelled > 0.0001 && !catView && !reducedMotion.matches ? Math.sin(gaitPhase * 2) * cameraSettings().bob : 0;
-    player.eyeY += (cameraSettings().eyeHeight + bob - player.eyeY) * Math.min(1, dt * 17);
-    return travelled;
+  function readMovementInput() {
+    const cat=isCatView(),left=keys.has('ArrowLeft'),right=keys.has('ArrowRight');
+    return {
+      strafe:joystick.x+Number(keys.has('KeyD')||(cat&&right))-Number(keys.has('KeyA')||(cat&&left)),
+      forward:joystick.z+Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown')),
+      turn:Number(keys.has('KeyE')||(!cat&&right))-Number(keys.has('KeyQ')||(!cat&&left)),
+      run:keys.has('ShiftLeft')||keys.has('ShiftRight')?1:Math.max(0,(Math.hypot(joystick.x,joystick.z)-.8)/.2),
+      manualLook:aim.pointer!==null,reducedMotion:reducedMotion.matches
+    };
   }
 
   function frame(now) {
@@ -591,16 +534,19 @@
     const dt = lastFrame ? Math.max(0, (now - lastFrame) / 1000) : 0;
     lastFrame = now;
     if (state === "playing") {
-      stageTime += dt;
-      const travelled = movePlayer(Math.min(dt, 0.05));
-      experiment?.tick(dt, travelled, studioMode);
+      runtime.advance(dt,readMovementInput(),tick=>{
+        experiment?.tick(tick.dt,tick.distance,studioMode);
+        for(let n=0;n<tick.footsteps;n++)audio.footstep(tick.footstepStrength);
+        if(sceneSession)audio.setListener(isCatView()?{...player,yaw:player.viewYaw}:player);
+        for(const cue of tick.cues)audio.playSpatialCue(cue);
+        if(tick.exited)completeLevel();
+      });
       updateClock();
       const catView = isCatView();
-      elements["cat-guide"].hidden = !catView || stageTime >= 8;
-      elements["look-tip"].hidden = catView || triedTouchLook || stage > 1 || stageTime >= 8;
+      elements["cat-guide"].hidden = !catView || runtime.elapsed >= 8;
+      elements["look-tip"].hidden = catView || triedTouchLook || stage > 1 || runtime.elapsed >= 8;
       if(sceneSession) {
         audio.setListener(catView ? {...player, yaw:player.viewYaw} : player);
-        for(const cue of sceneSession.tick(Math.min(dt,.05)))audio.playSpatialCue(cue);
         renderer.updateScene(sceneSession);
         const action=sceneSession.target(player);
         const label = catView
@@ -610,9 +556,8 @@
         elements['chalk-button'].setAttribute('aria-label',(catView ? label : action.label)+', 남은 표식 '+sceneSession.remaining+'개');
         game.classList.toggle('chalk-in-reach',['place','recover'].includes(action.kind));
       } else {
-        const target = markedFaces.size < CHALK_LIMIT ? renderer.pickWall(player) : null;
+        const target = markedFaces.size < CHALK_LIMIT ? runtime.pickWall() : null;
         game.classList.toggle("chalk-in-reach", Boolean(target && !markedFaces.has(target.id)));
-        if (window.MazeGame.isAtExit(level, player)) completeLevel();
       }
     }
 
@@ -635,18 +580,10 @@
   elements["chalk-cancel"].addEventListener("click", closeChalk);
   elements["chalk-save"].addEventListener("click", saveChalk);
   elements["center-view"].addEventListener("click", centerCatView);
-  elements["look-speed"].addEventListener("change", () => {
-    const value = elements["look-speed"].value;
-    if (!Object.hasOwn(CAT_LOOK_SPEEDS, value)) return;
-    catLookSpeed = value;
-    writePreference(CAT_LOOK_KEY, value);
-  });
-  sound.addEventListener("click", () => {
-    audio.enabled = !audio.enabled;
-    writePreference(SOUND_KEY, audio.enabled ? "on" : "off");
-    if (audio.enabled) audio.open();
-    audio.setWalking(false);
-    updateSoundButton();
+  elements['look-speed'].addEventListener('change',()=>{updateControls({lookSpeed:elements['look-speed'].value});persistGameSettings();});
+  sound.addEventListener('click',()=>{
+    updateControls({sound:!audio.enabled});persistGameSettings();
+    if(audio.enabled)audio.open();audio.setWalking(false);
   });
   scene.addEventListener("pointerdown", startPointer);
   scene.addEventListener("pointermove", movePointer);
@@ -702,6 +639,7 @@
   function finishExperiment(outcome) {
     const result = experiment?.finish(outcome, markedFaces.size);
     if (!result) return;
+    result.timing={fixedStep:runtime.inspect().fixedStep,droppedSeconds:runtime.droppedSeconds};
     lastExperiment = result;
     try { window.MazeEnvironment.saveExperiment(localStorage, result); }
     catch { result.saveError = '실험 기록을 저장하지 못했습니다. 저장소 상태를 확인하세요.'; }
@@ -709,7 +647,7 @@
 
   function openStudio() {
     if (!studioMode) {
-      campaignSnapshot = { level, stage, player: { ...player }, stageTime, stepDistance, gaitPhase,
+      campaignSnapshot = { level, stage, runtime:runtime.snapshot(),
         hasActiveStage, marks: [...renderer.chalkMarks.values()], environment: { ...renderer.config }, quality: renderer.quality };
       studioSeed = campaign.seed; studioMode = true; experiment = null; lastExperiment = null;
       applyStudioCamera();
@@ -718,16 +656,14 @@
     document.getElementById('studio-close').focus();
   }
   function previewStage(number, seed) {
-    if (!Number.isInteger(number) || number < 1 || number > STAGES || !Number.isInteger(seed) || seed < 0 || seed > 4294967295) throw new Error('단계는 1~100, 시드는 0~4294967295 정수로 입력하세요.');
+    registry.validateSetting(registry.worldFields.stage,number);registry.validateSetting(registry.worldFields.seed,seed);
     finishExperiment('aborted'); experiment = null;
     const environment = renderer.config;
     const nextLevel = window.MazeGame.createLevel(number, seed);
     renderer.setLevel(nextLevel, environment);
     sceneSession=null;
     stage = number; studioSeed = seed; level = nextLevel;
-    player = { ...level.start, pitch: .045, eyeY: 1.65 };
-    if (isCatView()) applyStudioCamera();
-    stageTime = 0; stepDistance = 0; gaitPhase = 0;
+    runtime.load(level,runtimeOptions());bindRuntime();applyStudioCamera();
     markedFaces.clear(); updateChalkCount(); updateClock();
     elements['stage-count'].textContent = '실험 · 미로 ' + stage;
   }
@@ -737,40 +673,28 @@
     if (studioCameraChoice) next.layout.camera.mode = studioCameraChoice;
     renderer.setLevel(next,environment);
     finishExperiment('aborted');experiment=null;level=next;
-    sceneSession=new window.MazeScenes.SceneSession(level);
-    resetScenePlayer();
-    stageTime=0;stepDistance=0;gaitPhase=0;
+    runtime.load(level,runtimeOptions());bindRuntime();syncRuntimeSettings();
     markedFaces.clear();updateChalkCount();renderer.updateScene(sceneSession);
     elements['stage-count'].textContent=level.layout.title;
     audio.setEnvironment(environment);
     window.dispatchEvent(new Event('studio-refresh'));
   }
   function resetScenePlayer() {
-    player = { ...level.start, pitch: .015, eyeY: cameraSettings().eyeHeight };
-    centerYaw = null;
-    cameraAssist.reset();
-    if (isCatView()) {
-      player.viewYaw = player.yaw;
-      player.viewPitch = CAT_VIEW_PITCH;
-    }
+    Object.assign(player,level.start,{eyeY:cameraSettings().eyeHeight});
+    runtime.controller.resetView();
   }
   function applyStudioCamera() {
-    renderer.setSceneCameraMode(cameraMode(), cameraSettings().speed);
-    centerYaw = null;
-    cameraAssist.reset();
-    player.pitch = sceneSession ? .015 : .045;
-    player.viewYaw = player.yaw;
-    player.viewPitch = CAT_VIEW_PITCH;
-    updateChalkCount();
+    syncRuntimeSettings();runtime.controller.resetView();updateChalkCount();
   }
   function setStudioCameraMode(mode) {
-    if (state !== 'studio' || !['first-person', 'third-person'].includes(mode)) throw new Error('스튜디오에서 플레이 시점을 선택하세요.');
+    if (state !== 'studio') throw new Error('스튜디오에서 플레이 시점을 선택하세요.');
+    registry.validateSetting(registry.gameFields.cameraMode,mode);
     const changed = cameraMode() !== mode;
     studioCameraChoice = mode;
     if (sceneSession) level.layout.camera.mode = mode;
     if (changed) {
       applyStudioCamera();
-      if (experiment && !experiment.finished) experiment.mode = 'exploration';
+      updateExperimentSettings();
     }
   }
   window.MazeApp = {
@@ -780,7 +704,7 @@
     setStudioCameraMode,
     useStudioSettings() {
       if (state !== 'studio') throw new Error('스튜디오에서 설정을 적용하세요.');
-      const next = window.MazeGameSettings.validateGameSettings({schemaVersion:1,
+      const next = window.MazeGameSettings.validateGameSettings({...gameSettings,
         cameraMode:cameraMode(), environment:renderer.config, quality:renderer.quality});
       this.closeStudio(next);
       persistGameSettings();
@@ -790,7 +714,7 @@
       if(!sceneSession||state!=='studio')throw new Error('고정 장면 제작실에서 카메라를 조절하세요.');
       const next=window.MazeScenes.createAuthoredLevel({...level.layout,camera:{...level.layout.camera,...patch}});
       if ('mode' in patch) setStudioCameraMode(next.layout.camera.mode);
-      level.layout.camera=next.layout.camera;player.eyeY=next.layout.camera.eyeHeight;
+      level.layout.camera=next.layout.camera;player.eyeY=next.layout.camera.eyeHeight;syncRuntimeSettings();
     },
     previewComposition() {if(sceneSession&&state==='studio')resetScenePlayer();},
     schedulePreviewCue(cue) {if(!sceneSession||state!=='studio')throw new Error('고정 장면 제작실에서 음향 큐를 추가하세요.');sceneSession.schedule(cue);},
@@ -798,13 +722,13 @@
       if (!studioMode) throw new Error('스튜디오에서 환경을 변경하세요.');
       if (rebuild) {
         renderer.setEnvironment(config);
-        renderer.setSceneCameraMode(cameraMode(), cameraSettings().speed);
-      } else renderer.updateEnvironment(config);
+        syncRuntimeSettings();
+      } else {renderer.applyEnvironment(config);syncRuntimeSettings();}
       if(sceneSession)renderer.updateScene(sceneSession);
       audio.setEnvironment?.(config);
-      if (experiment && !experiment.finished) experiment.changeEnvironment(config);
+      if (experiment && !experiment.finished) {experiment.changeEnvironment(config);updateExperimentSettings();}
     },
-    setQuality(value) { renderer.setQuality(value); },
+    setQuality(value) {registry.validateSetting(registry.gameFields.quality,value);renderer.setQuality(value);updateExperimentSettings();},
     rotatePreview(amount) {
       if (state !== 'studio') return;
       if (isCatView()) player.viewYaw += amount;
@@ -813,7 +737,8 @@
     playExperiment(event) {
       if(sceneSession){previewAuthored(level.layout,renderer.config);audio.open();changeState('playing');captureMouse(event);return;}
       previewStage(stage, studioSeed);
-      experiment = new window.MazeEnvironment.Experiment({ seed: studioSeed, stage, environment: renderer.config });
+      experiment = new window.MazeEnvironment.Experiment({ seed: studioSeed, stage, environment: renderer.config,
+        runtimeVersion:runtime.inspect().version,settings:experimentSettings() });
       audio.open(); audio.setEnvironment?.(renderer.config); changeState('playing'); captureMouse(event);
     },
     resumeExperiment(event) {
@@ -829,14 +754,13 @@
       finishExperiment('aborted'); experiment = null; studioMode = false;
       sceneSession=null;
       for (const mark of saved.marks) renderer.addChalkMark(mark.face, mark.canvas);
-      level = saved.level; stage = saved.stage; player = saved.player; stageTime = saved.stageTime;
-      stepDistance = saved.stepDistance; gaitPhase = saved.gaitPhase; hasActiveStage = saved.hasActiveStage;
+      level=saved.level;stage=saved.stage;runtime.restore(saved.runtime);bindRuntime();hasActiveStage=saved.hasActiveStage;
       const changedCamera = next.cameraMode !== gameSettings.cameraMode;
       gameSettings = next;
       renderer.setQuality(settings ? next.quality : saved.quality);
       if (changedCamera) applyStudioCamera();
-      else renderer.setSceneCameraMode(cameraMode(), cameraSettings().speed);
-      cameraAssist.reset(); centerYaw = null;
+      else syncRuntimeSettings();
+      cameraAssist.reset();runtime.controller.stop();
       markedFaces.clear(); saved.marks.forEach(mark => markedFaces.add(mark.face.id));
       audio.setEnvironment?.(renderer.config); updateChalkCount(); updateClock();
       elements['stage-count'].textContent = '미로 ' + stage + ' / ' + STAGES;
@@ -845,7 +769,7 @@
     },
     inspect() {
       return { state, stage, cameraMode: cameraMode(), seed: studioMode ? studioSeed : campaign.seed, environment: structuredClone(renderer.config),
-        gameSettings: structuredClone(gameSettings), stageTime,
+        gameSettings: structuredClone(gameSettings), stageTime:runtime.elapsed, runtime:runtime.inspect(),
         cameraAssist: {mode:cameraAssistMode,wait:cameraAssist.wait,delta:cameraAssist.lastDelta},
         scene:sceneSession?{id:level.sceneId,title:level.layout.title,camera:{...cameraSettings()},anchors:structuredClone(level.layout.anchors),...sceneSession.inspect()}:null,
         stats: renderer.stats(), quality: renderer.quality, player: { ...player }, level: { size: level.size, themeIndex: level.themeIndex },
@@ -857,11 +781,28 @@
   document.getElementById('return-studio').addEventListener('click', openStudio);
 
   try {
+    for(const [id,field] of [['game-camera-mode',registry.gameFields.cameraMode],['game-quality',registry.gameFields.quality],
+      ['camera-assist',registry.controlFields.cameraAssist],['look-speed',registry.controlFields.lookSpeed]]) {
+      document.getElementById(id).replaceChildren(...Object.entries(field.choices).map(([value,label])=>new Option(label,value)));
+    }
+    const fields=document.getElementById('game-controls-fields');
+    for(const [key,field] of Object.entries(registry.controlFields)) {
+      const label=document.createElement('label');label.htmlFor='setting-'+key;label.textContent=field.label;
+      const input=document.createElement(field.min===undefined?'select':'input');input.id=label.htmlFor;
+      if(field.min===undefined)for(const [value,name]of Object.entries(field.choices??{true:'켜기',false:'끄기'}))input.add(new Option(name,value));
+      else {
+        Object.assign(input,{type:'range',min:field.min,max:field.max,step:field.step});
+        const output=document.createElement('output');output.id='setting-value-'+key;output.htmlFor=input.id;label.append(' ',output);
+        input.addEventListener('input',()=>{output.textContent=input.value+(key==='assistDelay'?'초':' m');});
+      }
+      fields.append(label,input);
+    }
     renderer = new window.MazeRenderer(scene);
     lobby = new window.MazeLobby(elements["lobby-screen"], { play: playStage, back: returnToTitle });
     chalkPad = new window.ChalkPad(elements["chalk-pad"], elements["chalk-clear"],
       elements["chalk-save"], speed => audio.chalk(speed));
     loadLevel(1);
+    updateControls({});
     updateSoundButton();
     changeState("title");
     start.disabled = false;

@@ -379,6 +379,11 @@ h1 {
 .settings-panel h2 { font-size: clamp(2rem, 7vw, 3rem); margin-bottom: 12px; outline: none; }
 #open-game-settings { margin-top: 10px; }
 .settings-panel label, .settings-panel select, .settings-panel p { width: 100%; }
+#game-control-settings { width:100%; }
+#game-control-settings summary { cursor:pointer; padding-block:10px; }
+#game-controls-fields { display:grid; gap:8px; padding-block:10px; }
+#game-controls-fields input { width:100%; min-height:36px; }
+#game-controls-fields output { float:right; }
 .settings-panel p { color: var(--muted); font-size: .85rem; line-height: 1.6; }
 .settings-panel select {
   min-height: 44px; padding: 8px 12px; font: inherit;
@@ -386,6 +391,8 @@ h1 {
   border: 1px solid #f1ceb066; border-radius: 3px;
 }
 #game-settings-status:empty { display: none; }
+#control-save-status:empty { display:none; }
+#control-save-status { max-width:420px; font-size:.85rem; line-height:1.5; }
 #game-settings-status, #game-settings-warning { color: var(--ink); font-size: .85rem; line-height: 1.5; }
 
 .chalk-screen {

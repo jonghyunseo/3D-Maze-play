@@ -70,6 +70,7 @@
         <h2 id="pause-title">일시정지</h2>
         <button id="resume" class="primary" type="button">계속하기</button>
         <button id="sound" class="secondary" type="button" aria-pressed="true">소리 켜짐</button>
+        <p id="control-save-status" role="status"></p>
         <div id="cat-options" class="cat-options" hidden>
           <label for="camera-assist">이동 중 자동 회전</label>
           <select id="camera-assist"><option value="off">끄기</option><option value="gentle">약하게</option><option value="normal" selected>기본</option></select>
@@ -100,7 +101,8 @@
         <select id="game-environment"></select>
         <label for="game-quality">화질</label>
         <select id="game-quality"><option value="low">배터리 절약</option><option value="balanced">균형</option><option value="high">선명하게</option></select>
-        <p>초기화 범위: 시점 · 환경 · 화질<br>진행 기록과 환경 보관함은 유지됩니다.</p>
+        <details id="game-control-settings"><summary>시점 세부 설정과 소리</summary><div id="game-controls-fields"></div></details>
+        <p>초기화 범위: 시점 · 환경 · 화질<br>시점 세부 설정·소리·진행 기록·환경 보관함은 유지됩니다.</p>
         <p id="game-settings-status" role="status" aria-live="polite"></p>
         <button id="game-settings-apply" class="primary" type="submit">적용하고 저장</button>
         <button id="game-settings-reset" class="secondary" type="button">기본 설정으로 초기화</button>
