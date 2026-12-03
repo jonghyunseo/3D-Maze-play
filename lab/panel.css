@@ -1,5 +1,9 @@
 .studio-entry { margin-top: 14px; gap: 5px; flex-direction: column; word-break: keep-all; }
 .studio-entry span { font-size: 11px; opacity: .65; font-weight: 400; white-space: nowrap; }
+.studio-journey { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+#journey-start, #journey-resume { width: 100%; min-height: 42px; border-radius: 4px; cursor: pointer; }
+#journey-start { display:flex; justify-content:space-between; align-items:center; color:#35271c; background:#efd39e; border:1px solid #ffe2a8; padding:10px 14px; font-weight:700!important; }
+#journey-resume { margin-top:5px; border:1px solid var(--line); background:#293126; color:var(--paper); }
 #return-studio { position: absolute; top: 20px; right: 76px; z-index: 8; padding: 12px 18px; border: 1px solid #e4d8b855; border-radius: 5px; background: #1d231deb; color: #f5f0dd; cursor: pointer; }
 #studio-screen { --paper: #e9e6d9; --quiet: #9a9e90; --line: #3a4137; --accent: #d8e8a2; position: absolute; inset: 0; z-index: 10; pointer-events: none; color: var(--paper); font-family: system-ui, 'Malgun Gothic', sans-serif; }
 #studio-screen button, #studio-screen input, #studio-screen select, #studio-screen summary { font: inherit; }

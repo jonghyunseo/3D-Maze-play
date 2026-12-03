@@ -44,6 +44,16 @@
   let lastExperiment = null;
   let sceneSession = null;
   let studioCameraChoice = null;
+  let journey = null;
+  let journeyStudio = null;
+  let nextChime = 0;
+  const journal = new window.MazeJourney.JourneyJournal({
+    getItem: key => localStorage.getItem(key), setItem: (key,value) => localStorage.setItem(key,value)
+  });
+  const journeyUI = window.MazeJourney.createJourneyUI({
+    start: () => startJourney(false), resume: () => startJourney(true),
+    enter: enterJourney, act: actInJourney, showMap: showJourneyMap, leave: leaveJourney
+  });
   const settingsStore = new window.MazeGameSettings.GameSettingsStore({
     getItem: key => localStorage.getItem(key),
     setItem: (key, value) => localStorage.setItem(key, value)
@@ -196,6 +206,10 @@
         document.exitPointerLock();
       }
     }
+    const visibleJourney = journey && ['playing', 'journey-map', 'journey-finished'].includes(next);
+    journeyUI.render(visibleJourney ? journeyView() : null);
+    const pauseMap = document.getElementById('journey-pause-map');
+    if (pauseMap) pauseMap.hidden = !journey || next !== 'paused';
   }
 
   function wantsTouch(event) {
@@ -396,6 +410,7 @@
   }
 
   function openChalk() {
+    if (journey?.motion || journey?.perch) return;
     if(sceneSession) {
       if(state!=='playing')return;
       const result=sceneSession.act(player);renderer.updateScene(sceneSession);updateChalkCount();
@@ -520,6 +535,8 @@
 
   function readMovementInput() {
     const cat=isCatView(),left=keys.has('ArrowLeft'),right=keys.has('ArrowRight');
+    if (journey?.motion) return {};
+    if (journey?.perch) return {turn:Number(keys.has('KeyE')||right)-Number(keys.has('KeyQ')||left)};
     return {
       strafe:joystick.x+Number(keys.has('KeyD')||(cat&&right))-Number(keys.has('KeyA')||(cat&&left)),
       forward:joystick.z+Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown')),
@@ -535,6 +552,7 @@
     lastFrame = now;
     if (state === "playing") {
       runtime.advance(dt,readMovementInput(),tick=>{
+        if (journey) journey.tick(tick.dt,player);
         experiment?.tick(tick.dt,tick.distance,studioMode);
         for(let n=0;n<tick.footsteps;n++)audio.footstep(tick.footstepStrength);
         if(sceneSession)audio.setListener(isCatView()?{...player,yaw:player.viewYaw}:player);
@@ -546,6 +564,16 @@
       elements["cat-guide"].hidden = !catView || runtime.elapsed >= 8;
       elements["look-tip"].hidden = catView || triedTouchLook || stage > 1 || runtime.elapsed >= 8;
       if(sceneSession) {
+        if (journey) {
+          journeyUI.updateAction(journey.actionAt(player)?.label || '');
+          if (journey.keepsake === 'bell' && runtime.elapsed >= nextChime) {
+            const mat = journey.area.journey.actions.find(action => action.kind === 'finish');
+            if (mat && Math.hypot(player.x-mat.x,player.z-mat.z) < 9) {
+              audio.playSpatialCue({kind:'chime',x:mat.x,z:mat.z});
+              nextChime = runtime.elapsed + 4;
+            }
+          }
+        }
         audio.setListener(catView ? {...player, yaw:player.viewYaw} : player);
         renderer.updateScene(sceneSession);
         const action=sceneSession.target(player);
@@ -604,6 +632,16 @@
     if (state === "playing" && document.pointerLockElement === scene) turn(event.movementX, event.movementY, 0.0027);
   });
   window.addEventListener("keydown", event => {
+    if (journey && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (event.code === 'KeyM' && ['playing','paused','journey-map'].includes(state)) {
+        event.preventDefault();
+        if (state === 'journey-map') enterJourney(event); else showJourneyMap();
+        return;
+      }
+      if (event.code === 'Space' && state === 'playing' && !event.target.closest?.('button:focus-visible')) {
+        event.preventDefault(); actInJourney(); return;
+      }
+    }
     if (event.code === "Escape" && !event.repeat) {
       if (state === "playing") pauseGame();
       else if (state === "paused") resumeGame();
@@ -646,6 +684,7 @@
   }
 
   function openStudio() {
+    if (journey) { leaveJourney(); return; }
     if (!studioMode) {
       campaignSnapshot = { level, stage, runtime:runtime.snapshot(),
         hasActiveStage, marks: [...renderer.chalkMarks.values()], environment: { ...renderer.config }, quality: renderer.quality };
@@ -697,7 +736,79 @@
       updateExperimentSettings();
     }
   }
+  function journeyView() {
+    return {area:journey.area, areaId:journey.area.journey.id, phase:journey.phase, path:[...journey.path],
+      keepsake:journey.keepsake, visited:[...journal.visited], storageWarning:journal.warning,
+      perched:Boolean(journey.perch), moving:Boolean(journey.motion), player:{x:player.x,z:player.z},
+      action:journey.actionAt(player)?.id || null};
+  }
+  function loadJourneyRoom(next) {
+    const room = window.MazeScenes.createAuthoredLevel(next.area);
+    const light = window.MazeEnvironment.environments.find(pack => pack.id === 'homeward');
+    renderer.setLevel(room,light);
+    level = room;
+    journey = next;
+    runtime.load(level,runtimeOptions());bindRuntime();applyStudioCamera();
+    player.journeyKeepsake = journey.keepsake;
+    renderer.updateScene(sceneSession);
+    elements['stage-count'].textContent = level.layout.title;
+    audio.setEnvironment(light);
+    nextChime = 1.2;
+    journal.record(journey.path);
+    changeState('journey-map');
+  }
+  function startJourney(resuming = false) {
+    if (!studioMode || (state !== 'studio' && state !== 'journey-finished')) return;
+    if (resuming && !journal.path) return;
+    if (!journeyStudio) {
+      journeyStudio = {snapshot:runtime.snapshot(), environment:renderer.config, marks:[...renderer.chalkMarks.values()],
+        stageLabel:elements['stage-count'].textContent, experiment};
+      experiment = null;
+    }
+    try { loadJourneyRoom(new window.MazeJourney.CatJourney(resuming ? journal.path : undefined)); }
+    catch (error) { leaveJourney(); throw error; }
+  }
+  function enterJourney(event) {
+    if (!journey || state !== 'journey-map') return;
+    journey.phase = 'walk'; audio.open(); changeState('playing');
+    scene.focus({preventScroll:true}); captureMouse(event);
+  }
+  function showJourneyMap() {
+    if (!journey || !['playing','paused'].includes(state)) return;
+    journey.phase = 'map'; changeState('journey-map');
+  }
+  function actInJourney() {
+    if (!journey || state !== 'playing') return;
+    const action = journey.actionAt(player);
+    if (!action) return;
+    if (action.kind === 'door') {
+      try { loadJourneyRoom(new window.MazeJourney.CatJourney([...journey.path,action.destination])); }
+      catch { showChalkHint('다음 구역을 열지 못했습니다. 문 앞에서 다시 시도해 주세요.'); }
+    } else if (action.kind === 'finish') {
+      player.x = action.x; player.z = action.z; player.yaw = 0;
+      player.journeyResting = true;
+      journey.phase = 'finished'; journal.record(journey.path,true);
+      changeState('journey-finished');
+    } else {
+      releaseInput(); journey.beginMove(action,player);
+      journeyUI.updateAction('');
+    }
+  }
+  function leaveJourney() {
+    if (!journeyStudio) return;
+    const saved = journeyStudio;
+    renderer.setLevel(saved.snapshot.level,saved.environment);
+    journey = null; journeyStudio = null;
+    level = saved.snapshot.level; runtime.restore(saved.snapshot); bindRuntime(); syncRuntimeSettings();
+    for (const mark of saved.marks) renderer.addChalkMark(mark.face, mark.canvas);
+    if (sceneSession) renderer.updateScene(sceneSession);
+    experiment=saved.experiment; elements['stage-count'].textContent=saved.stageLabel;
+    audio.setEnvironment(saved.environment); updateChalkCount(); updateClock();
+    changeState('studio'); window.dispatchEvent(new Event('studio-refresh'));
+    document.getElementById(journal.path ? 'journey-resume' : 'journey-start')?.focus();
+  }
   window.MazeApp = {
+    startJourney: () => startJourney(false), resumeJourney: () => startJourney(true),
     openStudio,
     previewStage,
     previewAuthored,
@@ -769,6 +880,7 @@
     },
     inspect() {
       return { state, stage, cameraMode: cameraMode(), seed: studioMode ? studioSeed : campaign.seed, environment: structuredClone(renderer.config),
+        journey:journey ? journeyView() : null, journeyCheckpoint:Boolean(journal.path),
         gameSettings: structuredClone(gameSettings), stageTime:runtime.elapsed, runtime:runtime.inspect(),
         cameraAssist: {mode:cameraAssistMode,wait:cameraAssist.wait,delta:cameraAssist.lastDelta},
         scene:sceneSession?{id:level.sceneId,title:level.layout.title,camera:{...cameraSettings()},anchors:structuredClone(level.layout.anchors),...sceneSession.inspect()}:null,

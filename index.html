@@ -42,6 +42,10 @@
         <span class="touch-guide">왼쪽 스틱으로 이동 · 끝까지 밀어 달리기 · 오른쪽에서 둘러보기</span>
       </p>
       <p id="chalk-hint" class="chalk-hint" hidden></p>
+      <div id="journey-hud" hidden>
+        <button id="journey-map-toggle" type="button">동네 지도 <kbd>M</kbd></button>
+        <button id="journey-act" type="button" hidden><span></span> <kbd>Space</kbd></button>
+      </div>
       <div id="touch-controls" aria-hidden="true">
         <div id="stick" class="stick">
           <div id="stick-knob" class="stick-knob"></div>
@@ -69,6 +73,7 @@
       <div class="panel">
         <h2 id="pause-title">일시정지</h2>
         <button id="resume" class="primary" type="button">계속하기</button>
+        <button id="journey-pause-map" class="secondary" type="button" hidden>동네 지도 보기</button>
         <button id="sound" class="secondary" type="button" aria-pressed="true">소리 켜짐</button>
         <p id="control-save-status" role="status"></p>
         <div id="cat-options" class="cat-options" hidden>
@@ -125,6 +130,16 @@
     <section id="lobby-screen" class="screen lobby-screen" aria-label="미로 로비" hidden></section>
     <button id="return-studio" type="button" hidden>스튜디오로 돌아가기</button>
     <section id="studio-screen" aria-label="환경 스튜디오" hidden></section>
+    <section id="journey-sheet" role="dialog" aria-modal="true" aria-labelledby="journey-title" hidden>
+      <article class="journey-paper">
+        <div class="journey-heading"><span id="journey-kicker">동네 지도</span><h2 id="journey-title" tabindex="-1"></h2><p id="journey-description"></p></div>
+        <div class="journey-atlas">
+          <figure id="journey-floor"><figcaption>구역 조감도</figcaption><canvas id="journey-grid" width="420" height="420" role="img"></canvas><p id="journey-legend"></p></figure>
+          <figure id="journey-world"><figcaption>귀갓길</figcaption><canvas id="journey-route" width="540" height="240" role="img"></canvas></figure>
+        </div>
+        <div class="journey-buttons"><button id="journey-leave" type="button">스튜디오로</button><button id="journey-enter" type="button">탐색하기</button><button id="journey-restart" type="button" hidden>다시 떠나기</button></div>
+      </article>
+    </section>
     <div id="announcement" class="visually-hidden" role="status"></div>
   </main>
 </body>

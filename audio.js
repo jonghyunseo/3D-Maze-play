@@ -97,16 +97,17 @@
 
     playSpatialCue(event) {
       if(!this.enabled||this.context?.state!=='running')return;
-      const ctx=this.context,at=ctx.currentTime,knock=event.kind==='tap';
+      const ctx=this.context,at=ctx.currentTime,knock=event.kind==='tap',chime=event.kind==='chime';
+      const duration=chime?.95:.2;
       const source=ctx.createOscillator(),gain=ctx.createGain(),pan=ctx.createPanner();
-      source.type=knock?'triangle':'sine';source.frequency.setValueAtTime(knock?190:105,at);
-      source.frequency.exponentialRampToValueAtTime(knock?75:48,at+.12);
+      source.type=knock?'triangle':'sine';source.frequency.setValueAtTime(chime?990:knock?190:105,at);
+      source.frequency.exponentialRampToValueAtTime(chime?955:knock?75:48,at+.12);
       pan.panningModel='HRTF';pan.distanceModel='inverse';pan.refDistance=3;pan.rolloffFactor=.65;
       pan.positionX.value=event.x;pan.positionY.value=.55;pan.positionZ.value=-event.z;
-      gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(knock?.8:.6,at+.008);gain.gain.exponentialRampToValueAtTime(.0001,at+.2);
+      gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(chime?.15:knock?.8:.6,at+.008);gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
       source.connect(gain).connect(pan).connect(this.master);this.spatialVoices.add(source);
       source.onended=()=>{this.spatialVoices.delete(source);source.disconnect();gain.disconnect();pan.disconnect();};
-      source.start();source.stop(at+.22);
+      source.start();source.stop(at+duration+.02);
     }
 
     stopSpatialCues() {
