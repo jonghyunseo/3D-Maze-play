@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141115">
+  <meta name="description" content="3D 미로와 고양이의 복도를 탐험하는 잔광">
+  <title>잔광 · 3D 미로</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="lobby.css">
+  <link rel="stylesheet" href="lab/panel.css">
+  <script defer src="maze.js"></script>
+  <script defer src="engine.bundle.js"></script>
+  <script defer src="assets/audio/recordings.js"></script>
+  <script defer src="audio.js"></script>
+  <script defer src="chalk.js"></script>
+  <script defer src="lobby.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <main id="game" data-state="loading" aria-label="잔광 3D 미로">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <div id="hud" hidden>
+      <div class="run-info">
+        <span id="stage-count" class="run-stage"></span>
+        <time id="clock" class="clock">00:00</time>
+      </div>
+      <button id="pause" class="icon-button pause-button" type="button" aria-label="일시정지">
+        <span class="pause-icon" aria-hidden="true"></span>
+      </button>
+      <span class="reticle" aria-hidden="true"></span>
+      <button id="chalk-button" class="chalk-button" type="button" title="분필 (F)">
+        <span class="chalk-icon" aria-hidden="true"></span>
+        <span id="chalk-label">분필</span> <strong id="chalk-count">3</strong>
+      </button>
+      <button id="center-view" class="center-view" type="button" title="고양이 뒤로 시점 정렬 (R)" hidden>시점 정렬</button>
+      <p id="cat-guide" class="cat-guide" hidden>
+        <span class="desktop-guide">방향키로 이동 · Shift로 달리기 · 드래그 또는 Q/E로 둘러보기</span>
+        <span class="touch-guide">왼쪽 스틱으로 이동 · 끝까지 밀어 달리기 · 오른쪽에서 둘러보기</span>
+      </p>
+      <p id="chalk-hint" class="chalk-hint" hidden></p>
+      <div id="touch-controls" aria-hidden="true">
+        <div id="stick" class="stick">
+          <div id="stick-knob" class="stick-knob"></div>
+        </div>
+        <span id="look-tip" class="look-tip"><i></i> 밀어서 둘러보기</span>
+      </div>
+    </div>
+
+    <section id="title-screen" class="screen title-screen" aria-labelledby="title">
+      <div class="title-content">
+        <h1 id="title">잔광</h1>
+        <button id="start" class="primary" type="button" disabled>시작</button>
+        <button id="open-game-settings" class="secondary" type="button" disabled>게임 설정</button>
+        <p id="game-settings-warning" role="status" hidden></p>
+        <button id="open-studio" class="secondary studio-entry" type="button" disabled>환경 스튜디오 <span>같은 미로, 다른 세계</span></button>
+        <div class="control-notes" aria-label="조작 방법">
+          <span class="touch-guide"><b>왼쪽 아래</b> 이동 <span class="note-divider"></span> <b>오른쪽</b> 시점</span>
+          <span class="desktop-guide"><b>W A S D</b> 이동 <span class="note-divider"></span> <b>마우스</b> 시점 <span class="note-divider"></span> <b>F</b> 분필 <span class="note-divider"></span> <b>Esc</b> 일시정지</span>
+        </div>
+        <p id="load-error" class="load-error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section id="pause-screen" class="screen modal-screen" aria-labelledby="pause-title" hidden>
+      <div class="panel">
+        <h2 id="pause-title">일시정지</h2>
+        <button id="resume" class="primary" type="button">계속하기</button>
+        <button id="sound" class="secondary" type="button" aria-pressed="true">소리 켜짐</button>
+        <div id="cat-options" class="cat-options" hidden>
+          <label for="camera-assist">이동 중 자동 회전</label>
+          <select id="camera-assist"><option value="off">끄기</option><option value="gentle">약하게</option><option value="normal" selected>기본</option></select>
+          <p>이동 방향으로 천천히 돌아갑니다. 직접 둘러보면 잠시 멈춥니다. 기기의 움직임 감소 설정이 켜져 있으면 자동 회전을 사용하지 않습니다.</p>
+          <label for="look-speed">시선 감도</label>
+          <select id="look-speed">
+            <option value="low">낮음</option>
+            <option value="normal" selected>기본</option>
+            <option value="high">높음</option>
+          </select>
+          <p class="desktop-guide">WASD·방향키 이동 · Shift를 누른 채 이동하면 달리기<br>드래그·Q/E 둘러보기 · R 시점 정렬 · F 발자국 남기기·회수</p>
+          <p class="touch-guide">왼쪽 스틱 이동 · 끝까지 밀어 달리기<br>오른쪽 드래그 둘러보기 · 시점 정렬 버튼으로 고양이 뒤에서 보기</p>
+        </div>
+        <button id="pause-lobby" class="secondary" type="button">로비</button>
+        <button id="pause-studio" class="secondary" type="button">환경 스튜디오</button>
+        <button id="pause-game-settings" class="secondary" type="button">게임 설정</button>
+        <button id="restart-stage" class="secondary" type="button">현재 미로 다시 시작</button>
+      </div>
+    </section>
+
+    <section id="game-settings-screen" class="screen modal-screen" role="dialog" aria-modal="true" aria-labelledby="game-settings-title" hidden>
+      <form id="game-settings-form" class="panel settings-panel">
+        <h2 id="game-settings-title" tabindex="-1">게임 설정</h2>
+        <p>현재 미로와 다음 게임에 적용합니다. 이 브라우저에서 다음 실행에도 기억합니다.</p>
+        <label for="game-camera-mode">플레이 시점</label>
+        <select id="game-camera-mode"><option value="first-person">1인칭 · 직접 보기</option><option value="third-person">3인칭 · 고양이 따라가기</option></select>
+        <label for="game-environment">게임 환경</label>
+        <select id="game-environment"></select>
+        <label for="game-quality">화질</label>
+        <select id="game-quality"><option value="low">배터리 절약</option><option value="balanced">균형</option><option value="high">선명하게</option></select>
+        <p>초기화 범위: 시점 · 환경 · 화질<br>진행 기록과 환경 보관함은 유지됩니다.</p>
+        <p id="game-settings-status" role="status" aria-live="polite"></p>
+        <button id="game-settings-apply" class="primary" type="submit">적용하고 저장</button>
+        <button id="game-settings-reset" class="secondary" type="button">기본 설정으로 초기화</button>
+        <button id="game-settings-close" class="secondary" type="button">돌아가기</button>
+      </form>
+    </section>
+
+    <section id="chalk-screen" class="screen chalk-screen" aria-labelledby="chalk-title" hidden>
+      <div class="chalk-panel">
+        <h2 id="chalk-title" tabindex="-1">분필</h2>
+        <canvas id="chalk-pad" width="640" height="440" aria-label="분필로 그릴 벽면"></canvas>
+        <div class="chalk-actions">
+          <button id="chalk-cancel" class="secondary" type="button">취소</button>
+          <button id="chalk-clear" class="secondary" type="button" disabled>지우기</button>
+          <button id="chalk-save" class="primary" type="button" disabled>남기기</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="lobby-screen" class="screen lobby-screen" aria-label="미로 로비" hidden></section>
+    <button id="return-studio" type="button" hidden>스튜디오로 돌아가기</button>
+    <section id="studio-screen" aria-label="환경 스튜디오" hidden></section>
+    <div id="announcement" class="visually-hidden" role="status"></div>
+  </main>
+</body>
+</html>
