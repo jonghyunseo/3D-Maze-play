@@ -18,3 +18,5 @@ body:has(#panel:not([hidden])) #actions,body:has(#panel:not([hidden])) #pad{disp
 @media(max-width:480px){header{padding:14px}.quality{gap:2px}.tools{gap:5px}.tools button{padding:8px;font-size:13px}}
 
 .home{pointer-events:auto;color:inherit;font-size:12px}header h1{margin-top:5px}aside{max-height:65vh;overflow:auto}
+
+#region{color:#fff4d5;font-size:13px;text-shadow:0 1px 4px #342921}

@@ -1,6 +1,18 @@
-// Wind survey station. All geometry, materials and elevations are generated here.
+// Stage boundaries are at the midpoint of each traversable transition.
+function smooth(a,b,x) {
+  const t=Math.max(0,Math.min(1,(x-a)/(b-a)));
+  return t*t*(3-2*t);
+}
+export function environmentMix(z) {
+  const snow=smooth(655,715,z);
+  return [smooth(310,370,z)*(1-snow),snow];
+}
+export function stageAt(z) {
+  if(z>=685)return 'mountain';
+  return z>=340?'canyon':'desert';
+}
 export function createWorld() {
-  const meta = {width: 201, height: 241, stepX: 2, stepZ: 2, originX: -200, originZ: -70};
+  const meta = {width: 201, height: 551, stepX: 2, stepZ: 2, originX: -200, originZ: -70};
   const count = meta.width * meta.height;
   const heights = new Float32Array(count), colors = new Uint8Array(count * 4);
   const scenery = [], hulls = [];
@@ -17,9 +29,21 @@ export function createWorld() {
     const phase = .049 * x + .033 * z + 1.75 * Math.sin(z / 53) + .3 * Math.sin(x / 13);
     const crest = Math.pow((1 + Math.cos(phase)) / 2, 2.8);
     const crossing = Math.pow((1 + Math.sin(z / 14 + x / 29)) / 2, 1.3);
-    return 4 + 4 * Math.sin(z / 32) + 2 * Math.sin(x / 28 + z / 42)
+    const sand=4 + 4 * Math.sin(z / 32) + 2 * Math.sin(x / 28 + z / 42)
       + (3 + 16 * sides) * crest + (1 + 4 * sides) * crossing
       + 11 * Math.exp(-((z - 285) ** 2 + offset ** 2) / 1400);
+    if(z<=310)return sand;
+    const [canyon,snow]=environmentMix(z);
+    const width=21+5*Math.cos(z/49);
+    const wall=smooth(width,width+34,Math.abs(offset));
+    const slot=8+4*Math.cos(z/41)+1.2*Math.sin(x/12+z/15)
+      +wall*(44+16*Math.cos(z/36)+7*Math.sin(x/7+z/23))
+      +9*smooth(77,116,Math.abs(offset));
+    const flank=smooth(13,130,Math.abs(offset));
+    const ridge=15+Math.max(0,z-655)*.22+3*Math.sin(z/23)
+      +flank*(36+24*Math.cos(z/39+offset/55)+9*Math.cos(offset/14))
+      +2*Math.sin(x/17+z/25);
+    return sand*(1-canyon-snow)+slot*canyon+ridge*snow;
   }
   for (let row = 0; row < meta.height; row++) {
     for (let col = 0; col < meta.width; col++) {
@@ -28,7 +52,14 @@ export function createWorld() {
       heights[i] = elevation(x,z);
       const band = .5 + .5 * Math.sin(z / 23 + .65 * Math.cos(x / 20));
       const pale = .5 + .5 * Math.sin(x / 68 + z / 83);
-      colors.set([207 + 29 * pale, 137 + 35 * band + 13 * pale, 85 + 32 * band + 13 * pale, 255], 4 * i);
+      const [canyon,snow]=environmentMix(z), desert=1-canyon-snow;
+      const stripe=.5+.5*Math.sin(heights[i]*1.2+z*.017);
+      const rock=smooth(27,66,Math.abs(x-valley(z)))*(.4+.35*band);
+      colors.set([
+        desert*(207+29*pale)+canyon*(156+45*stripe)+snow*(229-92*rock),
+        desert*(137+35*band+13*pale)+canyon*(85+39*stripe)+snow*(237-82*rock),
+        desert*(85+32*band+13*pale)+canyon*(71+24*stripe)+snow*(248-62*rock),255
+      ],4*i);
     }
   }
   const redStone = [.62,.335,.228], lightStone = [.84,.634,.428], basalt = [.326,.274,.285];
@@ -128,8 +159,48 @@ export function createWorld() {
     column(x,z,y+height*.58,height*.38,radius*.66,radius*.53,redStone,7);
     column(x,z,y+height*.96,height*.06,radius*.56,radius*.53,basalt,7);
   }
-  const route=[[0,'바람길 입구'],[64,'첫 번째 아치'],[133,'바람 표지석'],[184,'다섯 아치 수로'],[247,'황동 고개'],[275,'천구 관측소 앞']].map(([z,name])=>{
-    const x=valley(z);return {name,position:[x,elevation(x,z)+.07,z]};
+  const darkShale=[.33,.23,.28], clay=[.69,.32,.24], rose=[.84,.55,.40];
+  // Hoodoos have broad capstones over thinner stems beside the meandering wash.
+  for(let i=0;i<32;i++){
+    const z=360+i*9.3+random()*4, side=i%2===0?1:-1;
+    const x=valley(z)+side*(19+random()*16), y=elevation(x,z)-2;
+    const r=2.5+random()*3.4, h=9+random()*14;
+    column(x,z,y,h*.42,r*1.4,r*.78,clay,7);
+    column(x,z,y+h*.42,h*.58,r*.80,r*.55,rose,7);
+    column(x,z,y+h,1.8,r*1.22,r*1.15,darkShale,7);
+  }
+  // A natural lintel spans the ravine well above the player's path.
+  const gorgeZ=532,gorgeX=valley(gorgeZ),gorgeY=elevation(gorgeX,gorgeZ);
+  for(const side of [-1,1]) {
+    column(gorgeX+side*14,gorgeZ,gorgeY-4,28,5.8,4.8,clay,7);
+  }
+  arc(gorgeX,gorgeZ,gorgeY+17,13,17,7,clay,14,.04);
+
+  const slate=[.24,.31,.40], ice=[.59,.78,.85], frost=[.89,.93,.96];
+  // Exposed spurs alternate with snow-covered summits along the climbing pass.
+  for(let i=0;i<42;i++){
+    const z=700+random()*310,side=i%2===0?1:-1;
+    const x=valley(z)+side*(44+random()*104),r=9+random()*19;
+    const y=elevation(x,z)-6,h=22+random()*52;
+    column(x,z,y,h*.60,r,r*.52,slate,5,.43);
+    column(x,z,y+h*.60,h*.40,r*.52,.15,frost,5,.43);
+  }
+  for(let i=0;i<16;i++){
+    const z=727+i*14, x=valley(z)+(i%2===0?-1:1)*(13+random()*4);
+    const y=elevation(x,z)-.7,h=2+random()*4;
+    column(x,z,y,h,1.6,.8,ice,5);
+    column(x,z,y+h,h*.42,.8,.1,frost,5);
+  }
+  const crownZ=979,crownX=valley(crownZ),crownY=elevation(crownX,crownZ);
+  for(const side of [-1,1]){
+    const x=crownX+side*8;
+    column(x,crownZ,crownY-3,12,3.3,1.7,slate,5);
+    column(x,crownZ,crownY+9,6,1.7,.12,ice,5);
+  }
+  const route=[[0,'바람길 입구'],[64,'첫 번째 아치'],[133,'바람 표지석'],[184,'다섯 아치 수로'],[247,'황동 고개'],[275,'천구 관측소 앞'],
+    [288,'관측소 옆길',20],[350,'붉은 협곡 입구'],[438,'버섯바위 여울'],[532,'천연 돌다리'],[622,'이암 절벽'],
+    [704,'설산 들머리'],[792,'빙정 고개'],[885,'서릿등 능선'],[979,'쌍봉 정상문']].map(([z,name,offset=0])=>{
+    const x=valley(z)+offset;return {stage:stageAt(z),name,position:[x,elevation(x,z)+.07,z]};
   });
   return {meta,heights,colors,scenery:new Float32Array(scenery),hulls:new Float32Array(hulls),
     route,spawn:[...route[0].position]};

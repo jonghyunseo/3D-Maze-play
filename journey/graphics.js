@@ -1,5 +1,14 @@
 // All scenery shading, sky layers and explorer geometry are generated locally.
-const sun = 'normalize(vec3(-.53,.48,.70))';
+// The same light direction drives sky, diffuse shading and the shadow projection.
+const atmosphere = `
+uniform vec2 environment;
+vec3 regionColor(vec3 dunes,vec3 canyon,vec3 alpine) {
+  return dunes+(canyon-dunes)*environment.x+(alpine-dunes)*environment.y;
+}
+vec3 lightDirection() {
+  return normalize(regionColor(vec3(-.53,.48,.70),vec3(.56,.27,.78),vec3(-.46,.76,.39)));
+}`;
+const sun = 'lightDirection()';
 const skyVertex = `#version 300 es
 out vec2 plane;
 void main() {
@@ -12,6 +21,7 @@ precision highp float;
 in vec2 plane;
 uniform vec3 forward,right,up;
 uniform vec2 lens;
+${atmosphere}
 out vec4 result;
 float ridge(vec2 p) {
   return sin(p.x*4.1+p.y*2.7)*.039+sin(p.x*17.-p.y*9.)*.021
@@ -21,16 +31,25 @@ void main() {
   vec3 ray=normalize(forward+right*plane.x/lens.x+up*plane.y/lens.y);
   vec2 dir=normalize(ray.xz+vec2(.0001));
   float h=ray.y, solar=max(dot(ray,${sun}),0.);
-  vec3 c=mix(vec3(.99,.79,.59),vec3(.35,.64,.73),smoothstep(-.025,.54,h));
-  c=mix(c,vec3(.18,.40,.58),smoothstep(.47,.98,h)*.8);
+  vec3 horizon=regionColor(vec3(.99,.79,.59),vec3(.99,.66,.47),vec3(.86,.91,.95));
+  vec3 zenith=regionColor(vec3(.35,.64,.73),vec3(.53,.43,.58),vec3(.35,.52,.71));
+  vec3 c=mix(horizon,zenith,smoothstep(-.025,.54,h));
+  c=mix(c,regionColor(vec3(.18,.40,.58),vec3(.33,.29,.47),vec3(.19,.33,.55)),smoothstep(.47,.98,h)*.8);
   c+=vec3(.20,.15,.07)*pow(solar,14.);
   float rim=fwidth(solar)+.00001;
   c=mix(c,vec3(1.,.97,.78),smoothstep(.99943-rim,.99943+rim,solar));
   float farLine=.062+ridge(dir);
   float nearLine=-.012+ridge(dir.yx*1.68)*.69;
+  float mesa=smoothstep(-.3,.52,sin(dir.x*12.+dir.y*9.));
+  float peak=1.-abs(sin(dir.x*7.9-dir.y*5.8));
+  farLine+=environment.x*(.06+.09*mesa)+environment.y*(.12+.19*peak);
+  nearLine+=environment.x*(.025+.07*mesa)+environment.y*.07;
   float edge=max(fwidth(h),.0001);
-  c=mix(c,vec3(.79,.66,.58),1.-smoothstep(farLine-edge,farLine+edge,h));
-  c=mix(c,vec3(.73,.55,.46),1.-smoothstep(nearLine-edge,nearLine+edge,h));
+  vec3 farRock=regionColor(vec3(.79,.66,.58),vec3(.68,.45,.43),vec3(.45,.58,.70));
+  float cap=smoothstep(.16,.25,h+ridge(dir*1.3));
+  farRock=mix(farRock,vec3(.87,.91,.94),cap*environment.y);
+  c=mix(c,farRock,1.-smoothstep(farLine-edge,farLine+edge,h));
+  c=mix(c,regionColor(vec3(.73,.55,.46),vec3(.55,.33,.34),vec3(.48,.57,.64)),1.-smoothstep(nearLine-edge,nearLine+edge,h));
   result=vec4(c,1.);
 }`;
 
@@ -44,6 +63,7 @@ uniform vec3 eye,forward,right,up,player;
 uniform vec2 lens;
 uniform float heading,phase,pace,clock;
 uniform bool explorer,shadowPass;
+${atmosphere}
 out vec3 pos,norm,color,lightPos;
 void main() {
   pos=position; norm=normal; color=tint;
@@ -81,6 +101,7 @@ uniform vec3 eye,player,wave;
 uniform bool detailed;
 uniform int surface;
 uniform sampler2D shade;
+${atmosphere}
 out vec4 result;
 float hash(vec2 p) { return fract(sin(dot(p,vec2(27.31,91.73)))*4375.83); }
 float occlusion(vec3 n) {
@@ -117,7 +138,10 @@ void main() {
   float shadow=detailed?occlusion(n):0.;
   float diffuse=max(0.,dot(n,S))*(1.-shadow*.83);
   vec3 ambient=mix(vec3(.49,.46,.51),vec3(.64,.69,.73),clamp(.5+.5*n.y,0.,1.));
-  vec3 c=base*(ambient+vec3(.62,.49,.32)*diffuse)+vec3(1.,.82,.52)*spec*(1.-shadow);
+  ambient*=regionColor(vec3(1.),vec3(.99,.83,.90),vec3(.83,.94,1.13));
+  vec3 directLight=regionColor(vec3(.62,.49,.32),vec3(.80,.43,.27),vec3(.54,.57,.59));
+  vec3 glint=regionColor(vec3(1.,.82,.52),vec3(.96,.62,.45),vec3(.83,.93,1.));
+  vec3 c=base*(ambient+directLight*diffuse)+glint*spec*(1.-shadow);
   if(surface==0) {
     float footprint=length((pos.xz-player.xz)*vec2(1.,.84));
     float above=max(player.y-pos.y,0.);
@@ -127,7 +151,9 @@ void main() {
       c+=vec3(.51,.39,.19)*(1.-smoothstep(.025,.19,abs(r-wave.z*8.)))*(1.-wave.z*.5);
     }
   }
-  c=mix(c,vec3(.93,.75,.57),1.-exp(-dist*.0024));
+  vec3 haze=regionColor(vec3(.93,.75,.57),vec3(.83,.54,.45),vec3(.77,.85,.90));
+  float density=.0024+.0015*environment.x+.0021*environment.y;
+  c=mix(c,haze,1.-exp(-dist*density));
   result=vec4(c,1.);
 }`;
 
@@ -241,7 +267,7 @@ export function createRenderer(canvas,terrain,scenery) {
     if(value==='high' && !shadows)shadows=makeShadows();
     quality=value;
   }
-  function draw({eye,target,player,heading=0,phase=0,speed=0,grounded=true,time=0,callWave=[0,0,-10],fov=62}) {
+  function draw({eye,target,player,heading=0,phase=0,speed=0,grounded=true,time=0,callWave=[0,0,-10],fov=62,environment=[0,0]}) {
     const high=quality==='high',ratio=high?Math.min(1.65,devicePixelRatio||1):Math.min(.85,devicePixelRatio||1);
     const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio));
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -253,6 +279,7 @@ export function createRenderer(canvas,terrain,scenery) {
     }
     function drawObjects({p,u},shadow) {
       gl.useProgram(p);gl.uniform1i(u.shadowPass,shadow);
+      gl.uniform2fv(u.environment,environment);
       gl.uniform3fv(u.player,player);gl.uniform1f(u.heading,heading);gl.uniform1f(u.phase,phase);
       gl.uniform1f(u.clock,time);gl.uniform1f(u.pace,grounded?Math.min(1,speed/5):.16);
       if(!shadow) {
@@ -275,6 +302,7 @@ export function createRenderer(canvas,terrain,scenery) {
     }
     gl.viewport(0,0,w,h);gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.DEPTH_TEST);gl.useProgram(sky.p);camera(sky.u);
+    gl.uniform2fv(sky.u.environment,environment);
     gl.bindVertexArray(skyVao);gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.DEPTH_TEST);drawObjects(surface,false);
   }

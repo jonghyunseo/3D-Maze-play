@@ -1,5 +1,5 @@
 import {buildTerrain, clamp, hullIndex} from './world.js';
-import {createWorld} from './world-assets.js';
+import {createWorld, environmentMix, stageAt} from './world-assets.js';
 import {createRenderer} from './graphics.js';
 
 const $ = id => document.getElementById(id);
@@ -20,7 +20,17 @@ function main(){
   applyQuality(preferred);
   quality.onchange = () => { applyQuality(quality.value); canvas.focus(); };
   const select = $('points');
-  for(const [i,p] of route.entries())select.add(new Option(p.name,String(i)));
+  const stages = {desert:'사막 관측소', canyon:'협곡', mountain:'설산'};
+  for (const [stage, name] of Object.entries(stages)) {
+    const group = document.createElement('optgroup');
+    group.label = name;
+    group.dataset.stage = stage;
+    route.forEach((point, index) => {
+      if (point.stage === stage) group.append(new Option(point.name, String(index)));
+    });
+    select.append(group);
+  }
+  const region = $('region');
   let player,heading,viewYaw,pitch=.12,velocityY=0,speed=0,grounded=false,phase=0,jump=false;
   const keys=new Set(),bounds=terrain.bounds;
   let stickX=0,stickY=0,padId=null,flyId=null,drag=null,audio;
@@ -150,11 +160,13 @@ function main(){
     const n=Math.max(1,Math.ceil(dt*90));
     for(let i=0;i<n;i++)walk(dt/n);
     if(ms-uiTime>120||uiTime<0){
+      const stage = stageAt(player[2]);
+      if (region.dataset.stage !== stage) { region.dataset.stage = stage; region.textContent = stages[stage]; }
       $('coords').textContent=player.map(number).join(' / ');
       $('distance').textContent=number(Math.hypot(...route[Number(select.value)].position.map((v,i)=>v-player[i])));
       uiTime=ms;
     }
-    gfx.draw({...camera(), player, heading, phase, speed, grounded, time:ms/1000, callWave});
+    gfx.draw({...camera(), environment:environmentMix(player[2]), player, heading, phase, speed, grounded, time:ms/1000, callWave});
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
