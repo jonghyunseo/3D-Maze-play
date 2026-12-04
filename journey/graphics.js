@@ -1,3 +1,4 @@
+import {createFootprints} from './footprints.js';
 // All scenery shading, sky layers and explorer geometry are generated locally.
 // The same light direction drives sky, diffuse shading and the shadow projection.
 const atmosphere = `
@@ -27,14 +28,24 @@ float ridge(vec2 p) {
   return sin(p.x*4.1+p.y*2.7)*.039+sin(p.x*17.-p.y*9.)*.021
     +abs(sin(p.x*26.+p.y*14.))*.013+sin(p.x*60.+p.y*29.)*.003;
 }
+vec3 skyGradient(float elevation) {
+  // Linear sky stops in normalized view elevation. Each palette belongs to the public map.
+  vec3 horizon=regionColor(vec3(.99,.79,.59),vec3(.99,.66,.47),vec3(.86,.91,.95));
+  vec3 lower=regionColor(vec3(.94,.76,.62),vec3(.91,.60,.51),vec3(.77,.86,.93));
+  vec3 middle=regionColor(vec3(.63,.74,.75),vec3(.73,.52,.58),vec3(.55,.71,.85));
+  vec3 upper=regionColor(vec3(.35,.64,.73),vec3(.53,.43,.58),vec3(.35,.52,.71));
+  vec3 crown=regionColor(vec3(.21,.45,.61),vec3(.37,.32,.49),vec3(.22,.37,.58));
+  float y=clamp(elevation,0.,1.);
+  if(y<.11)return mix(horizon,lower,y/.11);
+  if(y<.30)return mix(lower,middle,(y-.11)/.19);
+  if(y<.56)return mix(middle,upper,(y-.30)/.26);
+  return mix(upper,crown,(y-.56)/.44);
+}
 void main() {
   vec3 ray=normalize(forward+right*plane.x/lens.x+up*plane.y/lens.y);
   vec2 dir=normalize(ray.xz+vec2(.0001));
   float h=ray.y, solar=max(dot(ray,${sun}),0.);
-  vec3 horizon=regionColor(vec3(.99,.79,.59),vec3(.99,.66,.47),vec3(.86,.91,.95));
-  vec3 zenith=regionColor(vec3(.35,.64,.73),vec3(.53,.43,.58),vec3(.35,.52,.71));
-  vec3 c=mix(horizon,zenith,smoothstep(-.025,.54,h));
-  c=mix(c,regionColor(vec3(.18,.40,.58),vec3(.33,.29,.47),vec3(.19,.33,.55)),smoothstep(.47,.98,h)*.8);
+  vec3 c=skyGradient(h);
   c+=vec3(.20,.15,.07)*pow(solar,14.);
   float rim=fwidth(solar)+.00001;
   c=mix(c,vec3(1.,.97,.78),smoothstep(.99943-rim,.99943+rim,solar));
@@ -104,6 +115,16 @@ uniform sampler2D shade;
 ${atmosphere}
 out vec4 result;
 float hash(vec2 p) { return fract(sin(dot(p,vec2(27.31,91.73)))*4375.83); }
+float fogFactor(float cameraY,float sampleY,float rayLength) {
+  // Integrate a density ramp under its ceiling along the camera-to-surface segment.
+  vec3 layer=regionColor(vec3(0.,92.,425.),vec3(4.,105.,245.),vec3(20.,158.,265.));
+  float nearDistance=dot(vec3(12.,5.,6.),vec3(1.-environment.x-environment.y,environment));
+  float lower=min(cameraY,sampleY),upper=max(cameraY,sampleY)+.5;
+  float low=min(lower,layer.y),high=min(upper,layer.y);
+  float density=(high-low)*(layer.y-.5*(high+low))/((layer.y-layer.x)*(upper-lower));
+  float depth=clamp((rayLength*density-nearDistance)/(layer.z-nearDistance),0.,1.);
+  return depth*depth;
+}
 float occlusion(vec3 n) {
   vec3 q=lightPos*.5+.5;
   if(any(greaterThan(abs(lightPos),vec3(.985))))return 0.;
@@ -151,9 +172,10 @@ void main() {
       c+=vec3(.51,.39,.19)*(1.-smoothstep(.025,.19,abs(r-wave.z*8.)))*(1.-wave.z*.5);
     }
   }
-  vec3 haze=regionColor(vec3(.93,.75,.57),vec3(.83,.54,.45),vec3(.77,.85,.90));
-  float density=.0024+.0015*environment.x+.0021*environment.y;
-  c=mix(c,haze,1.-exp(-dist*density));
+  float mist=fogFactor(eye.y,pos.y,dist);
+  vec3 closeFog=regionColor(vec3(.80,.65,.51),vec3(.66,.41,.39),vec3(.66,.77,.84));
+  vec3 farFog=regionColor(vec3(.93,.75,.57),vec3(.83,.54,.45),vec3(.80,.88,.94));
+  c=mix(c,mix(closeFog,farFog,mist),mist*mix(.60,.94,mist));
   result=vec4(c,1.);
 }`;
 
@@ -231,6 +253,7 @@ function program(gl,vs,fs) {
 export function createRenderer(canvas,terrain,scenery) {
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:true,powerPreference:'high-performance'});
   if(!gl)throw Error('이 브라우저에서 WebGL 2를 사용할 수 없습니다.');
+  const footprints=createFootprints(gl);
   const surface=program(gl,surfaceVertex,surfaceFragment);
   const sky=program(gl,skyVertex,skyFragment);
   const depth=program(gl,surfaceVertex,'#version 300 es\nprecision highp float;void main(){}');
@@ -305,6 +328,8 @@ export function createRenderer(canvas,terrain,scenery) {
     gl.uniform2fv(sky.u.environment,environment);
     gl.bindVertexArray(skyVao);gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.DEPTH_TEST);drawObjects(surface,false);
+    footprints.advance({player,heading,speed,grounded,time,ground:terrain.ground});
+    footprints.draw({eye,forward:f,right:r,up,lens:[lens*h/w,lens],ground:terrain.ground});
   }
   return {setQuality,draw};
 }
