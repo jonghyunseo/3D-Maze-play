@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#684230"><title>모래의 관측소 · 사막 탐사</title>
+  <link rel="icon" href="data:,"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="world" tabindex="0" aria-label="사막 탐사. WASD로 이동하고 방향키로 둘러보세요."></canvas>
+  <header><div><a class="home" href="../">← 잔광</a><h1>모래의 관측소</h1></div>
+    <div class="tools"><label class="quality">그래픽 <select id="quality"><option value="high">고화질</option><option value="low">성능 우선</option></select></label>
+    <button id="toggle" aria-controls="panel" aria-expanded="false">탐사 경로</button></div>
+  </header>
+  <aside id="panel" hidden><h2>탐사 경로</h2><label for="points">목적지</label><select id="points"></select>
+    <p>선택한 지점까지 <output id="distance"></output></p>
+    <button id="goto">이 지점으로 이동</button><hr>현재 좌표 <output id="coords"></output><br>
+    <button id="reset">출발점으로 돌아가기</button>
+  </aside>
+  <div id="pad" aria-label="드래그로 이동"><span id="thumb">이동</span></div>
+  <div id="actions"><button id="fly">도약</button><button id="call">울음</button></div>
+  <footer><span>WASD 이동 · Shift 달리기</span><span>화면 드래그 · ← → 시점</span><span>Space 도약 · 활공</span><span>우클릭 울음</span></footer>
+  <div id="status" role="status">사막을 생성하는 중…</div><script type="module" src="app.js"></script>
+</body></html>
