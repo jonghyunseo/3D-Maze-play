@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141115">
+  <title>잔광 · 피처 리스트</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="dev.css">
+  <script defer src="features/registry.js"></script>
+  <script defer src="features/sprint.js"></script>
+  <script defer src="features/stage-restart.js"></script>
+  <script defer src="features/minimap-hud.js"></script>
+  <script defer src="dev-portal.js"></script>
+</head>
+<body class="portal-body">
+  <div id="portal-layout" class="portal-layout">
+    <aside class="portal-sidebar" aria-label="피처 리스트">
+      <header class="portal-header">
+        <div class="portal-brand">
+          <h1>잔광 · DEV</h1>
+          <p>피처 선택 실행</p>
+        </div>
+        <a class="portal-btn" href="index.html">일반 게임</a>
+      </header>
+
+      <div class="portal-controls">
+        <div class="portal-actions-bar">
+          <button type="button" id="btn-run-combo" class="portal-btn primary-sm" disabled>선택 조합 실행</button>
+          <button type="button" id="btn-run-vanilla" class="portal-btn">순정 버전</button>
+        </div>
+        <div class="dev-row">
+          <label class="dev-check"><input type="checkbox" id="opt-dev" checked>DEV 도구</label>
+          <label class="dev-check"><input type="checkbox" id="opt-autostart" checked>바로 시작</label>
+          <input type="number" id="opt-stage" class="dev-input" min="1" max="100" value="1" title="시작 스테이지" style="max-width:60px;">
+        </div>
+      </div>
+
+      <section class="portal-scroll" aria-label="피처 목록">
+        <div id="feature-list" class="portal-feature-list"></div>
+      </section>
+    </aside>
+
+    <main class="portal-main">
+      <div class="portal-toolbar">
+        <div class="portal-toolbar-left">
+          <button type="button" id="btn-toggle-sidebar" class="portal-btn">목록 접기</button>
+          <span id="portal-status" class="portal-status-pill">순정 버전</span>
+        </div>
+        <div class="portal-toolbar-right">
+          <button type="button" id="btn-reload" class="portal-btn">다시 실행</button>
+          <a id="btn-open-tab" class="portal-btn" href="index.html" target="_blank" rel="noopener">새 탭</a>
+        </div>
+      </div>
+      <iframe id="portal-frame" class="portal-frame" title="잔광 개발 프리뷰" allow="fullscreen; pointer-lock"></iframe>
+    </main>
+  </div>
+</body>
+</html>

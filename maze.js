@@ -333,7 +333,7 @@
     return Math.hypot(player.x - level.exit.x, player.z - level.exit.z) <= EXIT_RADIUS;
   }
 
-  (typeof window === "undefined" ? globalThis : window).MazeGame = {
+  window.MazeGame = {
     stageCount: STAGE_COUNT,
     themeCount: THEME_NAMES.length,
     stagesPerTheme: STAGES_PER_THEME,

@@ -121,11 +121,13 @@
 
     canPlay(stage) {
       if (!Number.isInteger(stage) || stage < 1 || stage > this.count) return false;
+      if (this.unlockAll) return true;
       if (this.activeStage) return stage === this.activeStage;
       return this.records[stage - 1] !== null || stage === this.suggestedStage;
     }
 
-    show({ records, seed, justCleared = null, suggestedStage = null, activeStage = null, clearTime = null }) {
+    show({ records, seed, justCleared = null, suggestedStage = null, activeStage = null, clearTime = null, unlockAll = false }) {
+      this.unlockAll = Boolean(unlockAll);
       this.records = Array.from({ length: this.count }, (_, index) => {
         const time = records?.[index];
         return Number.isFinite(time) && time >= 0 ? time : null;
@@ -179,7 +181,7 @@
         button.setAttribute("aria-pressed", String(theme === index));
         const next = this.activeStage || this.suggestedStage;
         button.dataset.status = completed === records.length ? "complete" :
-          next > start && next <= start + records.length ? "available" : "locked";
+          (this.unlockAll || (next > start && next <= start + records.length)) ? "available" : "locked";
       });
 
       const start = index * this.stagesPerTheme;
