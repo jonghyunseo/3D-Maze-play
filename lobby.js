@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  const fishToken = '<span class="fish-token" aria-hidden="true"></span>';
+
   function displayTime(seconds) {
     const tenths = Math.max(0, Math.floor(seconds * 10));
     const minutes = Math.floor(tenths / 600).toString().padStart(2, "0");
@@ -45,20 +47,31 @@
   }
 
   class MazeLobby {
-    constructor(container, { play, back }) {
+    constructor(container, { play, back, shop, getOneHand, toggleOneHand }) {
       this.container = container;
       this.count = window.MazeGame.stageCount;
       this.stagesPerTheme = window.MazeGame.stagesPerTheme;
       this.maps = new Map();
+      this.shop = shop;
+      this.getOneHand = getOneHand;
 
       container.innerHTML = `
         <div class="lobby-shell">
           <header class="lobby-header">
             <div>
               <h2 class="lobby-title">미로 지도</h2>
-              <p class="lobby-progress"></p>
+              <div class="lobby-meta">
+                <p class="lobby-progress"></p>
+                <p class="lobby-wallet shop-wallet">${fishToken} 붕어빵 <span class="shop-balance"></span></p>
+              </div>
             </div>
-            <button type="button" class="secondary lobby-back">처음 화면</button>
+            <div class="lobby-header-controls">
+              <button type="button" class="secondary lobby-one-hand" aria-label="한 손 조작" aria-pressed="false" hidden>
+                한 손 조작 <strong></strong>
+              </button>
+              <button type="button" class="secondary lobby-shop-open">꾸미기 상점</button>
+              <button type="button" class="secondary lobby-back">처음 화면</button>
+            </div>
           </header>
           <div class="lobby-chart">
             <div class="lobby-themes">
@@ -80,7 +93,29 @@
               <button type="button" class="secondary lobby-later" hidden>나중에</button>
             </div>
           </div>
-        </div>`;
+        </div>
+        <section class="shop-shell" aria-labelledby="shop-title" hidden>
+          <header class="shop-header">
+            <div>
+              <h2 id="shop-title" class="lobby-title" tabindex="-1">꾸미기 상점</h2>
+              <p class="shop-wallet">${fishToken} 붕어빵 <span class="shop-balance"></span></p>
+            </div>
+            <button type="button" class="secondary shop-back">미로 지도로</button>
+          </header>
+          <ul class="shop-items"></ul>
+          <p class="shop-message" role="status"></p>
+          <dialog class="shop-preview-dialog" aria-labelledby="shop-preview-title">
+            <header class="shop-preview-header">
+              <h3 id="shop-preview-title"></h3>
+              <button type="button" class="shop-preview-close" autofocus>닫기</button>
+            </header>
+            <div class="shop-preview-stage">
+              <canvas class="shop-preview-canvas" role="img"></canvas>
+              <p class="shop-preview-fallback" hidden>착용 미리보기를 불러오지 못했어요.</p>
+            </div>
+            <button type="button" class="shop-preview-turn">돌려보기</button>
+          </dialog>
+        </section>`;
 
       this.route = container.querySelector(".lobby-route");
       this.themeList = container.querySelector(".lobby-theme-list");
@@ -95,6 +130,45 @@
         return button;
       });
       this.progress = container.querySelector(".lobby-progress");
+      this.lobbyShell = container.querySelector(".lobby-shell");
+      this.oneHandButton = container.querySelector(".lobby-one-hand");
+      this.oneHandState = this.oneHandButton.querySelector("strong");
+      if (typeof toggleOneHand === "function") {
+        this.oneHandButton.hidden = false;
+        this.oneHandButton.addEventListener("click", () => this.updateOneHand(toggleOneHand()));
+      }
+      this.wallets = container.querySelectorAll(".shop-balance");
+      this.shopOpenButton = container.querySelector(".lobby-shop-open");
+      this.shopPanel = container.querySelector(".shop-shell");
+      this.shopTitle = container.querySelector("#shop-title");
+      this.shopMessage = container.querySelector(".shop-message");
+      this.previewDialog = container.querySelector(".shop-preview-dialog");
+      this.previewTitle = container.querySelector("#shop-preview-title");
+      this.previewCanvas = container.querySelector(".shop-preview-canvas");
+      this.previewFallback = container.querySelector(".shop-preview-fallback");
+      this.previewTurn = container.querySelector(".shop-preview-turn");
+      container.querySelector(".shop-preview-close").addEventListener("click", () => this.previewDialog.close());
+      this.previewTurn.addEventListener("click", () => {
+        this.previewAngle += Math.PI / 2;
+        this.renderShopPreview();
+      });
+      this.previewDialog.addEventListener("close", () => {
+        if (this.previewDialog.open) return;
+        this.previewRenderer?.dispose();
+        this.previewRenderer = null;
+        if (!this.shopPanel.hidden) this.previewTrigger?.focus({ preventScroll: true });
+      });
+      window.addEventListener("resize", () => this.renderShopPreview());
+      this.shopOpenButton.addEventListener("click", () => this.openShop());
+      container.querySelector(".shop-back").addEventListener("click", () => this.closeShop());
+      container.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !event.repeat && !this.shopPanel.hidden && !this.previewDialog.open) {
+          event.preventDefault();
+          this.closeShop();
+        }
+      });
+      const shopList = container.querySelector(".shop-items");
+      this.shopCards = this.shop.items.map(item => this.createShopCard(shopList, item));
       this.playButton = container.querySelector(".lobby-play");
       this.laterButton = container.querySelector(".lobby-later");
       this.result = container.querySelector(".lobby-result");
@@ -128,6 +202,10 @@
 
     show({ records, seed, justCleared = null, suggestedStage = null, activeStage = null, clearTime = null, unlockAll = false }) {
       this.unlockAll = Boolean(unlockAll);
+      this.closeShop(false);
+      this.shop.refresh();
+      this.updateWallets();
+      if (this.getOneHand) this.updateOneHand(this.getOneHand());
       this.records = Array.from({ length: this.count }, (_, index) => {
         const time = records?.[index];
         return Number.isFinite(time) && time >= 0 ? time : null;
@@ -150,6 +228,122 @@
       this.updateControls();
       this.container.scrollTop = 0;
       this.playButton.focus({ preventScroll: true });
+    }
+
+    updateOneHand(enabled) {
+      this.oneHandButton.setAttribute("aria-pressed", String(enabled));
+      this.oneHandState.textContent = enabled ? "켜짐" : "꺼짐";
+    }
+
+    updateWallets() {
+      for (const wallet of this.wallets) wallet.textContent = this.shop.balance + "개";
+    }
+
+    openShop() {
+      this.lobbyScroll = this.container.scrollTop;
+      this.shop.refresh();
+      this.shopMessage.textContent = "미로에 숨은 붕어빵으로 아이템을 살 수 있어요.";
+      this.updateShopCards();
+      this.lobbyShell.hidden = true;
+      this.shopPanel.hidden = false;
+      this.container.scrollTop = 0;
+      this.shopTitle.focus({ preventScroll: true });
+    }
+
+    closeShop(restoreFocus = true) {
+      this.shopPanel.hidden = true;
+      if (this.previewDialog.open) this.previewDialog.close();
+      this.lobbyShell.hidden = false;
+      if (restoreFocus) {
+        this.container.scrollTop = this.lobbyScroll;
+        this.shopOpenButton.focus({ preventScroll: true });
+      }
+    }
+
+    openShopPreview(item, trigger) {
+      this.previewFailed = false;
+      this.previewCanvas.hidden = false;
+      this.previewTurn.hidden = false;
+      this.previewFallback.hidden = true;
+      this.previewItem = item;
+      this.previewTrigger = trigger;
+      this.previewAngle = 0;
+      this.previewTitle.textContent = item.name + " 착용 미리보기";
+      this.previewCanvas.setAttribute("aria-label", "고양이 착용 모습 · " + item.name);
+      this.previewDialog.showModal();
+      this.renderShopPreview();
+    }
+
+    renderShopPreview() {
+      if (!this.previewDialog.open || this.previewFailed) return;
+      try {
+        this.previewRenderer ??= new window.MazeShopPreview(this.previewCanvas);
+        this.previewRenderer.renderPreview(this.previewItem.id, this.previewAngle);
+      } catch {
+        this.previewFailed = true;
+        this.previewCanvas.hidden = true;
+        this.previewTurn.hidden = true;
+        this.previewFallback.hidden = false;
+      }
+    }
+
+    createShopCard(list, item) {
+      const card = document.createElement("li");
+      card.className = "shop-card";
+      card.dataset.item = item.id;
+      card.innerHTML = `
+        <button class="shop-art" type="button" aria-haspopup="dialog">
+          <span class="shop-item-shape" aria-hidden="true"></span>
+          <span class="shop-preview-caption">미리보기</span>
+        </button>
+        <div class="shop-card-details">
+          <h3 class="shop-item-name"></h3>
+          <p class="shop-price">${fishToken} <span></span></p>
+          <p class="shop-item-status"></p>
+          <button class="primary shop-use" type="button"></button>
+        </div>`;
+      card.querySelector(".shop-item-name").textContent = item.name;
+      if (item.id === "fish-badge") card.querySelector(".shop-item-shape").classList.add("fish-token");
+      const price = card.querySelector(".shop-price");
+      price.lastElementChild.textContent = "붕어빵 " + item.cost + "개";
+      const status = card.querySelector(".shop-item-status");
+      const button = card.querySelector(".shop-use");
+      const preview = card.querySelector(".shop-art");
+      preview.setAttribute("aria-label", item.name + " 착용 미리보기");
+      card.addEventListener("click", event => {
+        if (!button.contains(event.target)) this.openShopPreview(item, preview);
+      });
+      button.addEventListener("click", () => {
+        const wasOwned = this.shop.owns(item.id);
+        const changed = this.shop.use(item.id);
+        if (!changed) {
+          this.shopMessage.textContent = "붕어빵이 부족해요.";
+        } else if (!wasOwned) {
+          this.shopMessage.textContent = item.name + " 구매 및 장착 완료";
+        } else {
+          this.shopMessage.textContent = item.name + (this.shop.equipped === item.id ? " 장착 완료" : " 장착 해제");
+        }
+        this.updateShopCards();
+      });
+      list.append(card);
+      return { item, card, price, status, button };
+    }
+
+    updateShopCards() {
+      this.updateWallets();
+      for (const { item, card, price, status, button } of this.shopCards) {
+        const owned = this.shop.owns(item.id);
+        const equipped = this.shop.equipped === item.id;
+        const shortfall = Math.max(0, item.cost - this.shop.balance);
+        const action = equipped ? "장착 해제" : owned ? "장착" : "구매";
+        card.dataset.equipped = String(equipped);
+        price.hidden = owned;
+        status.textContent = equipped ? "장착 중" : owned ? "보유 중" : shortfall ? "붕어빵 " + shortfall + "개 부족" : "";
+        status.hidden = !status.textContent;
+        button.textContent = action;
+        button.setAttribute("aria-label", item.name + " " + action);
+        button.disabled = !owned && shortfall > 0;
+      }
     }
 
     browseTheme(index) {

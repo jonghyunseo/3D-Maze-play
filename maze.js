@@ -3,7 +3,7 @@
 
   const CELL_SIZE = 2.8;
   const WALL_HEIGHT = 8;
-  const PLAYER_RADIUS = 0.29;
+  const PLAYER_RADIUS = 0.52;
   const EXIT_RADIUS = 0.86;
   const DIRECTIONS = [
     { x: 0, z: -1, yaw: Math.PI },
@@ -263,12 +263,77 @@
     return landmarks;
   }
 
+  function placeCoins(grid, exit, stage, campaignSeed) {
+    const size = grid.length;
+    const start = size + 1;
+    const goal = exit.row * size + exit.col;
+    const parents = new Int32Array(size * size).fill(-1);
+    const queue = [start];
+    parents[start] = start;
+
+    for (let front = 0; front < queue.length; front++) {
+      const cell = queue[front];
+      const column = cell % size;
+      const row = Math.floor(cell / size);
+      for (const { x, z } of DIRECTIONS) {
+        const neighbor = cell + x + z * size;
+        if (grid[row + z][column + x] !== 0 || parents[neighbor] !== -1) continue;
+        parents[neighbor] = cell;
+        queue.push(neighbor);
+      }
+    }
+
+    const route = new Set([start]);
+    for (let cell = goal; cell !== start; cell = parents[cell]) route.add(cell);
+
+    const random = seededRandom(campaignSeed ^ Math.imul(stage, 0x9e3779b9));
+    const candidates = [];
+    for (const cell of queue) {
+      const column = cell % size;
+      const row = Math.floor(cell / size);
+      if (column + row - 2 < 6 || Math.abs(column - exit.col) + Math.abs(row - exit.row) < 3) continue;
+
+      const exits = DIRECTIONS.filter(({ x, z }) => grid[row + z][column + x] === 0);
+      const isCorner = exits.length === 2 && ((exits[0].x === 0) !== (exits[1].x === 0));
+      const hidingSpot = exits.length === 1 ? 2 : Number(isCorner);
+      const priority = (route.has(cell) ? 0 : 4) + hidingSpot + random();
+      candidates.push({ cell, column, row, priority });
+    }
+
+    const selected = [];
+    if (stage === 1) {
+      // Introduce the collectible on the route just beyond the entrance corridor.
+      const first = candidates.find(({ cell }) => route.has(cell));
+      if (first) selected.push(first);
+    }
+    candidates.sort((left, right) => right.priority - left.priority);
+    const limit = Math.min(10, 4 + Math.floor((stage - 1) / 12));
+    const spacing = Math.min(8, 3 + Math.floor(stage / 16));
+    for (const gap of [spacing, 1]) {
+      for (const candidate of candidates) {
+        if (selected.length === limit) break;
+        const separated = selected.every(coin =>
+          Math.abs(coin.column - candidate.column) + Math.abs(coin.row - candidate.row) >= gap
+        );
+        if (separated) selected.push(candidate);
+      }
+    }
+
+    const campaign = campaignSeed.toString(36);
+    return selected.map(({ cell, column, row }) => ({
+      id: campaign + ":" + stage + ":" + cell,
+      x: cellCenter(column),
+      z: cellCenter(row),
+    }));
+  }
+
   function createLevel(stage, runSeed) {
     const stageNumber = clampStage(stage);
     const legacy = stageNumber <= LEGACY_STAGES.length;
     const config = legacy ? LEGACY_STAGES[stageNumber - 1] : extendedConfig(stageNumber);
     const stageSalt = Math.imul(stageNumber, 0x85ebca6b);
-    const levelSeed = (Number(runSeed) ^ stageSalt) >>> 0;
+    const campaignSeed = Number(runSeed) >>> 0;
+    const levelSeed = (campaignSeed ^ stageSalt) >>> 0;
     const attempts = stageNumber === 1 ? 8 : 24;
     let best = legacy ? selectLayout(config, levelSeed, attempts) : selectExtendedLayout(config, levelSeed);
 
@@ -288,11 +353,11 @@
       themeIndex: themeForStage(stageNumber).index,
       seed: best.seed,
       landmarks: placeLandmarks(best.grid, best.exit, stageNumber, best.seed),
+      coins: placeCoins(best.grid, best.exit, stageNumber, campaignSeed),
     };
   }
 
-  function hasClearance(level, x, z) {
-    const radius = PLAYER_RADIUS;
+  function hasClearance(level, x, z, radius = PLAYER_RADIUS) {
     const size = level.cellSize;
     const lowerCol = Math.floor((x - radius) / size);
     const upperCol = Math.floor((x + radius) / size);
@@ -339,6 +404,7 @@
     stagesPerTheme: STAGES_PER_THEME,
     themeForStage,
     createLevel,
+    hasClearance,
     move,
     isAtExit,
   };

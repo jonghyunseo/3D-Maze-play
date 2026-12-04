@@ -3,20 +3,26 @@
 
   const STAGES = window.MazeGame.stageCount;
   const CHALK_LIMIT = 3;
+  const GAIT_STRIDE = 1.54;
+  const COIN_PICKUP_RADIUS = 0.62;
+  const AUTO_PITCH = 0.16;
+  const MEOW_DURATION = 0.8;
   const CAMPAIGN_KEY = "jangwang.campaign.v1";
   const SOUND_KEY = "jangwang.sound.v1";
+  const QUALITY_KEY = "jangwang.high-quality.v1";
+  const ONE_HAND_KEY = "jangwang.one-hand.v1";
   const keys = new Set();
   const movementKeys = new Set([
     "KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE",
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"
   ]);
   const elements = Object.fromEntries([
-    "game", "scene", "hud", "stage-count", "clock", "pause", "stick", "stick-knob", "look-tip",
-    "title-screen", "start", "load-error", "pause-screen", "resume", "sound", "pause-lobby",
+    "game", "scene", "hud", "stage-count", "clock", "pause", "stick", "stick-knob", "look-tip", "look-tip-label",
+    "title-screen", "start", "load-error", "pause-screen", "resume", "sound", "quality", "pause-lobby", "pause-one-hand",
     "chalk-button", "chalk-count", "chalk-hint", "chalk-screen", "chalk-title", "chalk-pad",
-    "chalk-cancel", "chalk-clear", "chalk-save", "lobby-screen", "announcement"
+    "chalk-cancel", "chalk-clear", "chalk-save", "lobby-screen", "announcement", "coin-balance", "coin-notice", "meow"
   ].map(id => [id, document.getElementById(id)]));
-  const { game, scene, hud, clock, pause, stick, start, resume, sound } = elements;
+  const { game, scene, hud, clock, pause, stick, start, resume, sound, meow } = elements;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const coarsePointer = matchMedia("(pointer: coarse)");
   const joystick = { pointer: null, originX: 0, originY: 0, x: 0, z: 0 };
@@ -25,17 +31,24 @@
   let renderer;
   let stage = 1;
   let runtime;
+  let level;
+  let stageCoins = [];
+  let player;
   let lobby;
   let chalkPad;
   let hasActiveStage = false;
   const markedFaces = new Set();
   let drawingFace = null;
   let hintTimer = 0;
+  let coinNoticeTimer = 0;
   let hadPointerLock = false;
   let usedTouch = coarsePointer.matches;
   let triedTouchLook = false;
+  let triedJoystick = false;
+  let movementYaw = null;
   let lastFrame = 0;
   let lastDraw = 0;
+  let savedCampaign = null;
   const devOptions = {
     speedMultiplier: 1,
     noClip: false,
@@ -65,6 +78,9 @@
 
   const audio = new window.MazeAudio();
   audio.enabled = readPreference(SOUND_KEY) !== "off";
+  const shop = new window.MazeShop();
+  let oneHandPreference = readPreference(ONE_HAND_KEY);
+  let oneHand = oneHandPreference === null ? usedTouch : oneHandPreference === "on";
   const campaign = readCampaign();
 
   function readCampaign() {
@@ -96,9 +112,20 @@
 
   function loadLevel(number) {
     stage = number;
-    const level = window.MazeGame.createLevel(stage, campaign.seed);
-    renderer.setLevel(level);
+    level = window.MazeGame.createLevel(stage, campaign.seed);
+    stageCoins = level.coins;
+    syncStageCoins();
+    releaseInput();
+    drawingFace = null;
+    chalkPad.cancelStroke();
     runtime.load(level);
+    player = runtime.player;
+    Object.assign(player, {
+      pitch: oneHand ? AUTO_PITCH : 0, facingYaw: player.yaw, focusYaw: player.yaw,
+      gaitPhase: 0, gaitWeight: 0
+    });
+    setMeowProgress(null);
+    renderer.setLevel(level);
     if (state === "playing") runtime.start();
     lastFrame = 0;
     markedFaces.clear();
@@ -112,6 +139,7 @@
     joystick.pointer = null;
     joystick.x = 0;
     joystick.z = 0;
+    movementYaw = null;
     stick.classList.remove("active");
     stick.removeAttribute("style");
     elements["stick-knob"].removeAttribute("style");
@@ -137,7 +165,9 @@
     audio.setWalking(next === "playing");
     if (next !== "playing") {
       releaseInput();
+      if (player?.meowProgress != null) setMeowProgress(null);
       elements["chalk-hint"].hidden = true;
+      elements["coin-notice"].hidden = true;
       if (document.pointerLockElement === scene) {
         hadPointerLock = false;
         document.exitPointerLock();
@@ -151,7 +181,7 @@
   }
 
   function captureMouse(event) {
-    if (wantsTouch(event) || !scene.requestPointerLock || document.pointerLockElement === scene) return;
+    if (oneHand || wantsTouch(event) || !scene.requestPointerLock || document.pointerLockElement === scene) return;
     try {
       scene.requestPointerLock()?.catch(() => {});
     } catch {
@@ -183,6 +213,7 @@
       number === nextUnclearedStage() || Number.isFinite(campaign.records[number - 1]));
     if (!allowed) return;
     if (!hasActiveStage || (devOptions.unlockAll && number !== stage)) loadLevel(number);
+    updateCoinBalance();
     hasActiveStage = true;
     audio.open();
     changeState("playing");
@@ -232,6 +263,57 @@
     button.setAttribute("aria-label", "분필 " + remaining + "개");
   }
 
+  function updateCoinBalance() {
+    elements["coin-balance"].textContent = shop.balance;
+  }
+
+  function syncStageCoins() {
+    level.coins = stageCoins.filter(coin => !shop.hasCollected(coin.id));
+    updateCoinBalance();
+  }
+
+  function campaignSnapshot() {
+    return { seed: campaign.seed, records: [...campaign.records] };
+  }
+
+  function setSaveProtection(enabled) {
+    if (enabled === devOptions.protectSave) return;
+    devOptions.protectSave = enabled;
+    shop.setSaveProtected(enabled);
+    if (enabled) {
+      savedCampaign = campaignSnapshot();
+      if (level) syncStageCoins();
+    } else {
+      const changedSeed = campaign.seed !== savedCampaign.seed;
+      Object.assign(campaign, savedCampaign);
+      savedCampaign = null;
+      if (changedSeed) {
+        if (state === "drawing") closeChalk();
+        loadLevel(stage);
+      } else {
+        syncStageCoins();
+      }
+    }
+    if (state === "lobby") openLobby();
+  }
+
+  function collectCoins() {
+    for (let index = level.coins.length - 1; index >= 0; index--) {
+      const coin = level.coins[index];
+      if (Math.hypot(coin.x - player.x, coin.z - player.z) > COIN_PICKUP_RADIUS) continue;
+      level.coins.splice(index, 1);
+      if (!shop.collect(coin.id)) continue;
+      updateCoinBalance();
+      audio.coin();
+      const notice = elements["coin-notice"];
+      notice.textContent = "붕어빵 +1";
+      notice.hidden = false;
+      elements["announcement"].textContent = "붕어빵 획득. 보유 " + shop.balance + "개";
+      clearTimeout(coinNoticeTimer);
+      coinNoticeTimer = setTimeout(() => { notice.hidden = true; }, 1400);
+    }
+  }
+
   function showChalkHint(text) {
     const hint = elements["chalk-hint"];
     hint.textContent = text;
@@ -241,16 +323,24 @@
     hintTimer = setTimeout(() => { hint.hidden = true; }, 1850);
   }
 
+  function chalkTarget() {
+    return oneHand ? renderer.pickNearbyWall(player, markedFaces) : renderer.pickWall(player);
+  }
+
   function openChalk() {
     if (state !== "playing" || (!devOptions.infiniteChalk && markedFaces.size >= devOptions.chalkLimit)) return;
-    const face = runtime.pickWall();
+    const face = chalkTarget();
     if (!face) {
-      showChalkHint("가까운 벽면을 조준하세요.");
+      showChalkHint(oneHand ? "분필을 남길 벽에 가까이 가세요." : "가까운 벽면을 조준하세요.");
       return;
     }
     if (markedFaces.has(face.id)) {
       showChalkHint("이미 표시한 벽면입니다.");
       return;
+    }
+    if (oneHand) {
+      player.focusYaw = Math.atan2(face.hitX - player.x, face.hitZ - player.z);
+      player.yaw = player.focusYaw;
     }
     drawingFace = face;
     chalkPad.clear();
@@ -282,6 +372,49 @@
     sound.setAttribute("aria-pressed", String(audio.enabled));
   }
 
+  function setQuality(enabled) {
+    renderer.setHighQuality(enabled);
+    elements.quality.textContent = enabled ? "고화질 켜짐" : "고화질 꺼짐";
+    elements.quality.setAttribute("aria-pressed", String(enabled));
+  }
+
+  function setMeowProgress(progress) {
+    player.meowProgress = progress;
+    meow.classList.toggle("is-meowing", progress !== null);
+    meow.setAttribute("aria-disabled", String(progress !== null));
+  }
+
+  function startMeow() {
+    if (state !== "playing" || player.meowProgress !== null) return;
+    setMeowProgress(0);
+    audio.meow();
+    elements["announcement"].textContent = "고양이가 야옹 울었어요.";
+  }
+
+  function updateOneHand() {
+    game.dataset.oneHand = String(oneHand);
+    const button = elements["pause-one-hand"];
+    button.setAttribute("aria-pressed", String(oneHand));
+    button.textContent = "한 손 조작 " + (oneHand ? "켜짐" : "꺼짐");
+    elements["look-tip-label"].textContent = oneHand ? "밀어서 이동 · 카메라 자동 추적" : "밀어서 둘러보기";
+  }
+
+  function setOneHand(enabled, remember = true) {
+    oneHand = enabled;
+    if (remember) {
+      oneHandPreference = enabled ? "on" : "off";
+      writePreference(ONE_HAND_KEY, oneHandPreference);
+    }
+    releaseInput();
+    player.focusYaw = player.yaw;
+    updateOneHand();
+    return oneHand;
+  }
+
+  function toggleOneHand() {
+    return setOneHand(!oneHand);
+  }
+
   function turn(dx, dy, yawSpeed, pitchSpeed = yawSpeed) {
     runtime.look(dx * yawSpeed, -dy * pitchSpeed);
   }
@@ -295,6 +428,8 @@
     const force = Math.max(0, Math.min(1, (distance - 5) / (radius - 5))) / (distance || 1);
     joystick.x = dx * force;
     joystick.z = -dy * force;
+    if (oneHand && distance <= 5) movementYaw = null;
+    if (distance > 12) triedJoystick = true;
     const knob = elements["stick-knob"];
     knob.style.setProperty("--stick-x", dx * stickOffset + "px");
     knob.style.setProperty("--stick-y", dy * stickOffset + "px");
@@ -306,21 +441,23 @@
     if (touch) {
       usedTouch = true;
       game.dataset.input = "touch";
+      if (oneHandPreference === null && !oneHand) setOneHand(true, false);
     }
     if (!touch && document.pointerLockElement === scene) return;
     const bounds = scene.getBoundingClientRect();
-    const moving = touch && event.clientX < bounds.left + bounds.width * 0.5 &&
-      event.clientY > bounds.top + bounds.height * 0.38;
+    const rightHalf = event.clientX >= bounds.left + bounds.width * 0.5;
+    const moving = (oneHand || (touch && !rightHalf)) && event.clientY > bounds.top + bounds.height * 0.38;
     if (moving && joystick.pointer === null) {
       joystick.pointer = event.pointerId;
       joystick.originX = event.clientX;
       joystick.originY = event.clientY;
+      if (oneHand) game.dataset.hand = rightHalf ? "right" : "left";
       stick.style.left = (event.clientX - bounds.left) + "px";
       stick.style.top = (event.clientY - bounds.top) + "px";
       stick.style.bottom = "auto";
       stick.style.transform = "translate(-50%, -50%)";
       stick.classList.add("active");
-    } else if (!moving && aim.pointer === null) {
+    } else if (!oneHand && !moving && aim.pointer === null) {
       aim.pointer = event.pointerId;
       aim.x = event.clientX;
       aim.y = event.clientY;
@@ -352,21 +489,48 @@
     if (event.pointerId === aim.pointer) aim.pointer = null;
   }
 
+  function followHeading(current, target, rate, dt) {
+    const delta = target - current;
+    return current + Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-rate * dt));
+  }
+
   function readMovementInput() {
+    const right = Number(keys.has("ArrowRight"));
+    const left = Number(keys.has("ArrowLeft"));
+    const strafe = joystick.x + Number(keys.has("KeyD")) - Number(keys.has("KeyA")) + (oneHand ? right - left : 0);
+    const forward = joystick.z + Number(keys.has("KeyW") || keys.has("ArrowUp")) -
+      Number(keys.has("KeyS") || keys.has("ArrowDown"));
+    const turn = Number(right || keys.has("KeyE")) - Number(left || keys.has("KeyQ"));
+    // A continuous gesture keeps its world heading while the follow camera turns.
+    movementYaw = oneHand && (strafe || forward) ? movementYaw ?? player.yaw : null;
+    if (movementYaw !== null) player.focusYaw = movementYaw + Math.atan2(strafe, forward);
     return {
-      strafe: joystick.x + Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
-      forward: joystick.z + Number(keys.has("KeyW") || keys.has("ArrowUp")) -
-        Number(keys.has("KeyS") || keys.has("ArrowDown")),
-      turn: Number(keys.has("ArrowRight") || keys.has("KeyE")) -
-        Number(keys.has("ArrowLeft") || keys.has("KeyQ")),
-      speedMultiplier: effectiveSpeedMultiplier(),
-      noClip: devOptions.noClip,
-      reducedMotion: reducedMotion.matches
+      strafe, forward, turn: oneHand ? 0 : turn, heading: movementYaw,
+      speedMultiplier: effectiveSpeedMultiplier(), noClip: devOptions.noClip, reducedMotion: reducedMotion.matches
     };
   }
 
-  function onMovementTick({ footstep, enteredExit }) {
-    if (footstep) audio.footstep(footstep);
+  function onMovementTick({ dx, dz, dt, enteredExit }) {
+    const travelled = Math.hypot(dx, dz);
+    const walking = travelled > 0.0001;
+    if (walking) {
+      const nextFacing = Math.atan2(dx, dz);
+      player.facingYaw = followHeading(player.facingYaw, nextFacing, 14, dt);
+      if (oneHand) player.focusYaw = nextFacing;
+      player.gaitPhase = (player.gaitPhase + travelled / GAIT_STRIDE) % 1;
+    }
+    const gaitTarget = walking && !reducedMotion.matches ? 1 : 0;
+    player.gaitWeight += (gaitTarget - player.gaitWeight) * Math.min(1, dt * 18);
+    if (oneHand) {
+      player.yaw = followHeading(player.yaw, player.focusYaw, 7, dt);
+      player.pitch += (AUTO_PITCH - player.pitch) * Math.min(1, dt * 6);
+    }
+    if (player.meowProgress !== null) {
+      const progress = player.meowProgress + dt / MEOW_DURATION;
+      if (progress >= 1) setMeowProgress(null);
+      else player.meowProgress = progress;
+    }
+    collectCoins();
     if (enteredExit) completeLevel();
   }
 
@@ -378,9 +542,9 @@
       runtime.advance(dt, readMovementInput(), onMovementTick);
       updateClock();
       const target = (devOptions.infiniteChalk || markedFaces.size < devOptions.chalkLimit)
-        ? runtime.pickWall() : null;
+        ? chalkTarget() : null;
       game.classList.toggle("chalk-in-reach", Boolean(target && !markedFaces.has(target.id)));
-      elements["look-tip"].hidden = triedTouchLook || stage > 1 || runtime.elapsed >= 8;
+      elements["look-tip"].hidden = (oneHand ? triedJoystick : triedTouchLook) || stage > 1 || runtime.elapsed >= 8;
     }
     for (const fn of hooks.frame) {
       fn({ dt, now, state, level: runtime.level, player: runtime.player, stageTime: runtime.elapsed });
@@ -389,7 +553,7 @@
     const renderInterval = state === "playing" ? 0 : 32;
     if (state !== "error" && now - lastDraw >= renderInterval) {
       lastDraw = now;
-      const player = runtime.player;
+      player.outfit = shop.equipped;
       const camera = state === "title" && !reducedMotion.matches
         ? { ...player, yaw: player.yaw + Math.sin(now / 3800) * 0.025,
           pitch: player.pitch + Math.sin(now / 4700) * 0.013 }
@@ -401,8 +565,15 @@
   start.addEventListener("click", () => openLobby());
   pause.addEventListener("click", () => pauseGame());
   resume.addEventListener("click", resumeGame);
+  elements["pause-one-hand"].addEventListener("click", toggleOneHand);
+  elements.quality.addEventListener("click", () => {
+    const enabled = !renderer.highQuality;
+    setQuality(enabled);
+    writePreference(QUALITY_KEY, enabled ? "on" : "off");
+  });
   elements["pause-lobby"].addEventListener("click", () => openLobby());
   elements["chalk-button"].addEventListener("click", openChalk);
+  meow.addEventListener("click", startMeow);
   elements["chalk-cancel"].addEventListener("click", closeChalk);
   elements["chalk-save"].addEventListener("click", saveChalk);
   sound.addEventListener("click", () => {
@@ -438,6 +609,8 @@
     }
     if (state === "playing" && event.code === "KeyF" && !event.repeat &&
         !event.altKey && !event.ctrlKey && !event.metaKey) openChalk();
+    if (state === "playing" && event.code === "KeyM" && !event.repeat &&
+        !event.altKey && !event.ctrlKey && !event.metaKey) startMeow();
     if (state === "playing" && movementKeys.has(event.code) && !event.altKey && !event.ctrlKey && !event.metaKey) {
       keys.add(event.code);
       event.preventDefault();
@@ -480,6 +653,10 @@
       },
       setOption(key, value) {
         if (!(key in devOptions)) return;
+        if (key === "protectSave") {
+          setSaveProtection(Boolean(value));
+          return;
+        }
         devOptions[key] = value;
         if (key === "infiniteChalk" || key === "chalkLimit") updateChalkCount();
         if (key === "unlockAll" && state === "lobby") openLobby();
@@ -527,7 +704,10 @@
           player.z = level.exit.z;
         }
         player.yaw = level.exit.yaw;
-        player.pitch = 0.04;
+        player.focusYaw = player.yaw;
+        player.facingYaw = player.yaw;
+        player.pitch = oneHand ? AUTO_PITCH : 0.04;
+        movementYaw = null;
       },
       clearStageNow() {
         if (state !== "playing") {
@@ -539,6 +719,7 @@
       setSeed(nextSeed) {
         const parsed = Number(nextSeed);
         if (!Number.isFinite(parsed)) return;
+        if (state === "drawing") closeChalk();
         campaign.seed = parsed >>> 0;
         if (!devOptions.protectSave) writePreference(CAMPAIGN_KEY, JSON.stringify(campaign));
         loadLevel(stage);
@@ -549,6 +730,7 @@
         campaign.records.fill(null);
         hasActiveStage = false;
         writePreference(CAMPAIGN_KEY, JSON.stringify(campaign));
+        if (devOptions.protectSave) savedCampaign = campaignSnapshot();
         loadLevel(1);
         openLobby();
       },
@@ -569,18 +751,23 @@
   try {
     runtime = new window.MazeRuntime(window.MazeGame);
     renderer = new window.MazeRenderer(scene);
-    lobby = new window.MazeLobby(elements["lobby-screen"], { play: playStage, back: returnToTitle });
+    setQuality(readPreference(QUALITY_KEY) === "on");
+    lobby = new window.MazeLobby(elements["lobby-screen"], {
+      play: playStage, back: returnToTitle, shop, getOneHand: () => oneHand, toggleOneHand
+    });
     chalkPad = new window.ChalkPad(elements["chalk-pad"], elements["chalk-clear"],
       elements["chalk-save"], speed => audio.chalk(speed));
     const params = new URLSearchParams(location.search);
     const seedParam = params.get("seed");
     if (seedParam !== null && seedParam.trim() !== "" && Number.isFinite(Number(seedParam))) {
+      setSaveProtection(true);
       campaign.seed = Number(seedParam) >>> 0;
-      devOptions.protectSave = true;
     }
     const startStage = Math.min(STAGES, Math.max(1, Math.trunc(Number(params.get("stage"))) || 1));
     loadLevel(startStage);
     updateSoundButton();
+    game.dataset.hand = "right";
+    updateOneHand();
     const bridge = createBridge();
     window.MazeBridge = bridge;
     window.MazeFeatures?.applyEnabled(bridge);
@@ -591,6 +778,7 @@
     } else {
       changeState("title");
     }
+    if (!devOptions.protectSave) writePreference(CAMPAIGN_KEY, JSON.stringify(campaign));
     start.disabled = false;
     requestAnimationFrame(frame);
   } catch (error) {

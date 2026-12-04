@@ -17,9 +17,8 @@
       badge.hidden = true;
       badge.style.cssText = [
         "position:absolute",
-        "left:50%",
-        "bottom:max(24px,env(safe-area-inset-bottom))",
-        "transform:translateX(-50%)",
+        "left:var(--left)",
+        "top:calc(var(--top) + 92px)",
         "padding:6px 14px",
         "border:1px solid #ffd9a070",
         "border-radius:999px",

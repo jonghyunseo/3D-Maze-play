@@ -3,11 +3,11 @@
 
   window.MazeFeatures?.register({
     id: "minimap-hud",
-    name: "탐험 미니맵 HUD (M)",
+    name: "탐험 미니맵 HUD (N)",
     author: "starter",
     branch: "feat/minimap-hud",
     status: "draft",
-    description: "직접 걸어간 통로만 밝혀지는 탐험형 미니맵을 우측 하단에 표시합니다. M 키로 숨기거나 켤 수 있습니다.",
+    description: "직접 걸어간 통로만 밝혀지는 탐험형 미니맵을 우측 상단에 표시합니다. N 키로 숨기거나 켤 수 있습니다.",
     tags: ["탐색", "HUD"],
     apply(bridge) {
       const wrap = document.createElement("div");
@@ -15,8 +15,8 @@
       wrap.style.cssText = [
         "position:absolute",
         "right:var(--right)",
-        "bottom:calc(var(--bottom) + 56px)",
-        "width:148px",
+        "top:calc(var(--top) + 56px)",
+        "width:min(148px, 36dvh)",
         "padding:8px",
         "border:1px solid #fce2c248",
         "border-radius:4px",
@@ -28,13 +28,13 @@
       ].join(";");
 
       const label = document.createElement("div");
-      label.textContent = "탐험 지도 (M)";
+      label.textContent = "탐험 지도 (N)";
       label.style.cssText = "font-size:.7rem;letter-spacing:.08em;color:#ddd0c3;text-align:center;";
 
       const canvas = document.createElement("canvas");
       canvas.width = 132;
       canvas.height = 132;
-      canvas.style.cssText = "width:132px;height:132px;display:block;border-radius:2px;background:#0d0a0d;";
+      canvas.style.cssText = "width:100%;height:auto;display:block;border-radius:2px;background:#0d0a0d;";
       const ctx = canvas.getContext("2d");
 
       wrap.append(canvas, label);
@@ -80,7 +80,7 @@
         const py = pad + (player.z / (level.size * level.cellSize)) * (canvas.height - pad * 2);
         ctx.save();
         ctx.translate(px, py);
-        ctx.rotate(-player.yaw);
+        ctx.rotate(-(player.facingYaw ?? player.yaw));
         ctx.fillStyle = "#ffca85";
         ctx.beginPath();
         ctx.moveTo(0, 5);
@@ -113,7 +113,8 @@
       });
 
       window.addEventListener("keydown", event => {
-        if (event.code === "KeyM" && !event.repeat && bridge.getState().state === "playing") {
+        if (event.code === "KeyN" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey &&
+            bridge.getState().state === "playing") {
           visible = !visible;
           wrap.hidden = !visible;
         }
